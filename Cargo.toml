@@ -1,0 +1,18 @@
+[package]
+name = "applog"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "One-line file logging with a fixed id per call site and live level changes"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = "1"
+serde_json = "1"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

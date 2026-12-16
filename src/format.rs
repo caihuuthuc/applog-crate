@@ -1,0 +1,114 @@
+use std::fmt::Display;
+
+use serde::Serialize;
+
+/// Text as a JSON string that never spans more than one line.
+pub fn quote(text: &str) -> String {
+    json(text)
+}
+
+/// A single value: bare when it is a JSON number or boolean, quoted otherwise.
+#[allow(non_snake_case)]
+pub fn P1(value: impl Display) -> String {
+    let text = value.to_string();
+    let is_number =
+        text.trim() == text && serde_json::from_str::<serde_json::Number>(&text).is_ok();
+    if is_number || text == "true" || text == "false" {
+        text
+    } else {
+        quote(&text)
+    }
+}
+
+/// A key and a value as a JSON object of its own.
+#[allow(non_snake_case)]
+pub fn P2(key: impl Display, value: impl Serialize) -> String {
+    format!("{{{}:{}}}", quote(&key.to_string()), json(value))
+}
+
+/// An id is written without quotes, so it must not contain separators.
+pub const fn valid_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b'.')) {
+            return false;
+        }
+        i += 1;
+    }
+    !bytes.is_empty()
+}
+
+fn json(value: impl Serialize) -> String {
+    match serde_json::to_string(&value) {
+        // serde_json leaves these as they are, but some tools read them as line breaks.
+        Ok(text) => text
+            .replace('\u{85}', "\\u0085")
+            .replace('\u{2028}', "\\u2028")
+            .replace('\u{2029}', "\\u2029"),
+        Err(error) => quote(&format!("<serialize error: {error}>")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::ser::{Error, Serialize, SerializeStruct, Serializer};
+
+    struct S;
+    impl Serialize for S {
+        fn serialize<Z: Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
+            let mut s = serializer.serialize_struct("S", 2)?;
+            s.serialize_field("z", &1)?;
+            s.serialize_field("a", &2)?;
+            s.end()
+        }
+    }
+
+    struct Bad;
+    impl Serialize for Bad {
+        fn serialize<Z: Serializer>(&self, _: Z) -> Result<Z::Ok, Z::Error> {
+            Err(Z::Error::custom("boom"))
+        }
+    }
+
+    #[test]
+    fn quote_is_a_one_line_json_string() {
+        assert_eq!(quote("đơn"), r#""đơn""#);
+        assert_eq!(quote(""), r#""""#);
+        assert_eq!(quote("a\n\"b\"\\\u{1b}"), r#""a\n\"b\"\\\u001b""#);
+        assert_eq!(
+            quote("a\u{85}b\u{2028}c\u{2029}"),
+            r#""a\u0085b\u2028c\u2029""#
+        );
+    }
+
+    #[test]
+    fn p1_leaves_numbers_and_bools_bare() {
+        for bare in ["3", "-1.5", "1e3", "true", "false"] {
+            assert_eq!(P1(bare), bare);
+        }
+        for text in ["retry later", "", " 3", "007", "+3", "NaN", "null", "[1]"] {
+            assert_eq!(P1(text), quote(text));
+        }
+        assert_eq!(P1(3), "3");
+    }
+
+    #[test]
+    fn p2_is_a_single_key_object() {
+        assert_eq!(P2("order_id", 981), r#"{"order_id":981}"#);
+        assert_eq!(P2("items", vec!["A1", "B2"]), r#"{"items":["A1","B2"]}"#);
+        assert_eq!(P2("a \"b", None::<i32>), r#"{"a \"b":null}"#);
+        assert_eq!(P2("s", "x\u{2028}"), r#"{"s":"x\u2028"}"#);
+        assert_eq!(P2("s", S), r#"{"s":{"z":1,"a":2}}"#);
+        assert_eq!(P2("k", Bad), r#"{"k":"<serialize error: boom>"}"#);
+    }
+
+    #[test]
+    fn id_characters() {
+        assert!(valid_id("PAY-0012") && valid_id("a_b.1"));
+        for bad in ["", "a b", "a,b", "a\n", "đ"] {
+            assert!(!valid_id(bad));
+        }
+    }
+}
