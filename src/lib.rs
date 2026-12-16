@@ -1,9 +1,11 @@
 //! One-line file logging with a fixed id per call site. See `README.md`.
 
+mod check;
 mod config;
 mod format;
 mod layer;
 
+pub use check::assert_unique_ids;
 pub use layer::{init, layer};
 
 /// Used by the `applog!` macro. Not a public API.
