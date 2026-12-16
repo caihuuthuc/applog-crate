@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn quote_is_a_one_line_json_string() {
-        assert_eq!(quote("đơn"), r#""đơn""#);
+        assert_eq!(quote("café"), r#""café""#);
         assert_eq!(quote(""), r#""""#);
         assert_eq!(quote("a\n\"b\"\\\u{1b}"), r#""a\n\"b\"\\\u001b""#);
         assert_eq!(
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn id_characters() {
         assert!(valid_id("PAY-0012") && valid_id("a_b.1"));
-        for bad in ["", "a b", "a,b", "a\n", "đ"] {
+        for bad in ["", "a b", "a,b", "a\n", "é"] {
             assert!(!valid_id(bad));
         }
     }

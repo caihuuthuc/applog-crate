@@ -1,18 +1,18 @@
 # applog
 
-Ghi log ra file, mỗi lần gọi một dòng. Mỗi chỗ gọi có một id cố định, nên từ một dòng log tìm ngược ra được đúng dòng code.
+File logging with one line per call. Every call site has a fixed id, so a log line leads straight back to the code that wrote it.
 
-## Cài đặt
+## Install
 
 ```toml
 [dependencies]
 applog = { git = "https://github.com/caihuuthuc/applog-crate.git" }
-# hoặc: applog = { path = "D:/GitHub/applog-crate" }
+# or: applog = { path = "D:/GitHub/applog-crate" }
 ```
 
-App không cần tự thêm `tracing` hay `tracing-subscriber`, và không cần code khởi tạo.
+Your app does not need to add `tracing` or `tracing-subscriber`, and needs no setup code.
 
-## Cách gọi
+## Usage
 
 ```rust
 use applog::applog;
@@ -24,46 +24,46 @@ applog!(error, "PAY-0012", "charge failed",
 ```
 
 - **Level:** `trace`, `debug`, `info`, `warn`, `error`.
-- **Id:** chuỗi viết trực tiếp, chỉ gồm chữ cái không dấu, chữ số, `-`, `_`, `.`. Nên theo dạng `KHUVUC-0001`.
-- **`P1(value)`:** ghi một giá trị, cần `Display`.
-- **`P2(key, value)`:** ghi `{"key":value}`, `value` cần `serde::Serialize`.
-- Số lượng và thứ tự `P1`/`P2` tuỳ ý, không cần import.
-- Khi level bị tắt, `msg` và các tham số không được tính.
+- **Id:** a string literal with only ASCII letters, digits, `-`, `_` and `.`. Recommended form: `AREA-0001`.
+- **`P1(value)`:** writes one value. Needs `Display`.
+- **`P2(key, value)`:** writes `{"key":value}`. The value needs `serde::Serialize`.
+- Use any number of `P1` and `P2` in any order. No import needed.
+- When the level is off, the message and the parameters are not evaluated.
 
-Gọi được trong `async fn`, không cần `.await`. Mỗi dòng được ghi xong xuống file rồi code mới chạy tiếp, nên không mất các dòng cuối khi app crash.
+It works inside `async fn`, without `.await`. Each line is written to the file before your code goes on, so the last lines survive a crash.
 
-Gọi `applog::init()` ở đầu `main` nếu muốn có log của thư viện từ lúc app khởi động.
+Call `applog::init()` at the start of `main` to also get library logs from the very start.
 
-## Cấu hình: `applog.conf`
+## Configuration: `applog.conf`
 
-Đặt trong thư mục làm việc của app. Không có file thì dùng các giá trị mặc định sau:
+Put it in the working directory of the app. Without the file, these defaults apply:
 
 ```text
 # trace | debug | info | warn | error | off
 level=info
-# level cho log của thư viện khác
+# level for the logs of other libraries
 lib_level=warn
 file=logs/app.log
 # daily | hourly
 rotation=daily
-# số file log giữ lại, 0 là giữ tất cả
+# number of log files to keep, 0 keeps all
 keep=14
 ```
 
-- `level` và `lib_level` có hiệu lực sau khoảng 1 giây, không cần restart. Các key khác cần restart.
-- File lưu dạng UTF-8. Giá trị sai bị bỏ qua và báo ra stderr.
-- App mở từ shortcut có thể chạy ở thư mục khác. Khi đó hãy đặt "Start in" cho shortcut.
+- Changes to `level` and `lib_level` apply after about 1 second, without a restart. The other keys need a restart.
+- Save the file as UTF-8. Invalid values are ignored and reported on stderr.
+- An app started from a shortcut may run in another directory. Set "Start in" on the shortcut.
 
-## Dòng log
+## Line format
 
 ```text
 ts=2026-12-17T14:03:22.123+07:00, ERROR, id=PAY-0012, "charge failed", "retry later", 3, {"order_id":981}, {"items":["A1","B2"]}
 ```
 
-- Thứ tự: giờ địa phương, level, id, `msg`, rồi `P1`/`P2` theo đúng thứ tự gọi.
-- Phần sau `id=..., ` bọc trong `[` `]` là một mảng JSON hợp lệ.
-- `P1` là số hoặc `true`/`false` thì không có dấu nháy. `P1("3")` và `P1(3)` ghi ra giống nhau; cần phân biệt thì dùng `P2`.
-- Log của thư viện dùng `tracing` có `target` thay cho `id`:
+- Order: local time, level, id, message, then `P1` and `P2` in the order of the call.
+- Everything after `id=..., `, wrapped in `[` and `]`, is a valid JSON array.
+- A `P1` that is a number or `true`/`false` has no quotes. `P1("3")` and `P1(3)` look the same; use `P2` when the type matters.
+- Logs of libraries that use `tracing` have a `target` instead of an `id`:
 
 ```text
 ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed", {"retries":3}
@@ -71,25 +71,27 @@ ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed
 
 ## Rotation
 
-- `file=logs/app.log` tạo ra `logs/app.2026-12-17.log`, hoặc `logs/app.2026-12-17-14.log` với `hourly`.
-- Ngày giờ trong tên file theo **UTC**. Ở Việt Nam, `daily` sang file mới lúc 07:00 sáng.
-- Không giới hạn dung lượng của một file.
-- **Mỗi app nên có thư mục log riêng.** Khi quá `keep` file, các file cũ nhất có tên bắt đầu bằng `app` và kết thúc bằng `log` trong thư mục đó bị xoá, kể cả file không do applog tạo.
+- `file=logs/app.log` creates `logs/app.2026-12-17.log`, or `logs/app.2026-12-17-14.log` with `hourly`.
+- The date and hour in the file name are in **UTC**. In Vietnam (UTC+7), `daily` starts a new file at 07:00.
+- The size of a file is not limited.
+- **Give every app its own log directory.** When there are more than `keep` files, the oldest files in that directory whose names start with `app` and end with `log` are deleted, even if applog did not create them.
 
-## App đã có subscriber `tracing` riêng
+## Apps with their own `tracing` subscriber
 
-Thêm `applog::layer()` và cài subscriber đó trước lần gọi `applog!` đầu tiên:
+Add `applog::layer()`, and install the subscriber before the first `applog!`:
 
 ```rust
+use tracing_subscriber::layer::SubscriberExt;
+
 let subscriber = tracing_subscriber::registry().with(applog::layer());
 tracing::subscriber::set_global_default(subscriber).unwrap();
 ```
 
-Các layer khác của app vẫn nhận đủ log của thư viện. Riêng dòng `applog!` bị tắt bởi `level` thì không tới layer nào.
+The other layers of the app still get all library logs. An `applog!` line that `level` turns off reaches no layer.
 
-## Kiểm tra id trùng
+## Checking for duplicate ids
 
-Thêm vào project dùng crate, rồi chạy `cargo test`:
+Add this to the project that uses the crate, then run `cargo test`:
 
 ```rust
 #[test]
@@ -98,19 +100,19 @@ fn log_ids_are_unique() {
 }
 ```
 
-Project nhiều crate thì truyền thư mục gốc chung. Id truyền qua một macro khác bọc `applog!` thì không được kiểm tra.
+For a project with several crates, pass their common root directory. Ids passed through another macro that wraps `applog!` are not checked.
 
-## Cho AI agent
+## For AI agents
 
-Dán đoạn này vào `AGENTS.md` hoặc `CLAUDE.md` của project dùng crate:
+Paste this into the `AGENTS.md` or `CLAUDE.md` of the project that uses the crate:
 
 ```markdown
-## Log
-- File log: `logs/app.<ngày UTC>.log`, mỗi dòng một sự kiện:
-  `ts=<giờ địa phương>, LEVEL, id=<id>, "msg", <P1 hoặc {"key":value}>, ...`
-- Phần sau `id=<id>, ` bọc trong `[ ]` là một mảng JSON.
-- `id` là duy nhất cho từng chỗ gọi. Từ một dòng log, tìm chuỗi id trong source để ra đúng chỗ gọi.
-- Dòng có `target` thay cho `id` là log của thư viện.
-- Cần chi tiết hơn: đặt `level=debug` trong `applog.conf`, có hiệu lực sau khoảng 1 giây, không cần restart.
-- Thêm log: `applog!(level, "KHUVUC-0001", "msg", P1(value), P2("key", value))`, dùng id mới chưa có trong source. `cargo test` báo id trùng.
+## Logs
+- Log file: `logs/app.<UTC date>.log`, one event per line:
+  `ts=<local time>, LEVEL, id=<id>, "message", <P1 or {"key":value}>, ...`
+- Everything after `id=<id>, `, wrapped in `[ ]`, is a JSON array.
+- Every call site has a unique `id`. Search the source for the id of a log line to find the code that wrote it.
+- A line with `target` instead of `id` comes from a library.
+- For more detail, set `level=debug` in `applog.conf`. It applies after about 1 second, without a restart.
+- To add a log line: `applog!(level, "AREA-0001", "message", P1(value), P2("key", value))`, with a new id that is not in the source yet. `cargo test` reports duplicate ids.
 ```
