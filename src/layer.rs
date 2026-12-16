@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, OnceLock, PoisonError};
 use std::time::Instant;
 
+use serde::Serialize;
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Metadata, Subscriber};
 use tracing_appender::rolling::{self, RollingFileAppender};
@@ -13,7 +14,7 @@ use tracing_subscriber::layer::{Context, Filter, Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 
 use crate::config::{Rotation, Settings, Watcher, warn};
-use crate::format::quote;
+use crate::format::{P2, quote};
 
 /// Target of the events sent by `applog!`.
 pub const TARGET: &str = "applog";
@@ -117,22 +118,33 @@ impl<S: Subscriber> Layer<S> for FileLayer {
 
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let metadata = event.metadata();
-        if metadata.target() != TARGET {
-            return;
+        let level = metadata.level();
+        if metadata.target() == TARGET {
+            let mut fields = AppFields::default();
+            event.record(&mut fields);
+            let AppFields {
+                id,
+                message,
+                params,
+            } = fields;
+            let separator = if params.is_empty() { "" } else { ", " };
+            self.write(&format!(
+                "{level}, id={id}, {}{separator}{params}",
+                quote(&message)
+            ));
+        } else {
+            let mut fields = LibFields::default();
+            event.record(&mut fields);
+            let target = metadata.target().replace(
+                |c: char| c.is_whitespace() || c.is_control() || c == ',',
+                "_",
+            );
+            self.write(&format!(
+                "{level}, target={target}, {}{}",
+                quote(&fields.message),
+                fields.params
+            ));
         }
-        let mut fields = AppFields::default();
-        event.record(&mut fields);
-        let mut rest = format!(
-            "{}, id={}, {}",
-            metadata.level(),
-            fields.id,
-            quote(&fields.message)
-        );
-        if !fields.params.is_empty() {
-            rest.push_str(", ");
-            rest.push_str(&fields.params);
-        }
-        self.write(&rest);
     }
 }
 
@@ -202,4 +214,57 @@ impl Visit for AppFields {
     }
 
     fn record_debug(&mut self, _: &Field, _: &dyn Debug) {}
+}
+
+/// The fields of an event from a library.
+#[derive(Default)]
+struct LibFields {
+    message: String,
+    /// Every field as `, {"name":value}`.
+    params: String,
+}
+
+impl LibFields {
+    fn push(&mut self, field: &Field, value: impl Serialize) {
+        self.params.push_str(", ");
+        self.params.push_str(&P2(field.name(), value));
+    }
+}
+
+impl Visit for LibFields {
+    fn record_f64(&mut self, field: &Field, value: f64) {
+        self.push(field, value);
+    }
+
+    fn record_i64(&mut self, field: &Field, value: i64) {
+        self.push(field, value);
+    }
+
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        self.push(field, value);
+    }
+
+    fn record_i128(&mut self, field: &Field, value: i128) {
+        self.push(field, value);
+    }
+
+    fn record_u128(&mut self, field: &Field, value: u128) {
+        self.push(field, value);
+    }
+
+    fn record_bool(&mut self, field: &Field, value: bool) {
+        self.push(field, value);
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.message = value.into();
+        } else {
+            self.push(field, value);
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        self.record_str(field, &format!("{value:?}"));
+    }
 }
