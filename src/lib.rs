@@ -1,3 +1,4 @@
+mod config;
 mod format;
 
 /// Used by the `applog!` macro. Not a public API.
