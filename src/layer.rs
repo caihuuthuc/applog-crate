@@ -131,7 +131,11 @@ fn absolute(path: PathBuf) -> PathBuf {
 
 /// Whether the event comes from `applog!`, not from other code that uses the same target.
 fn is_app(metadata: &Metadata<'_>) -> bool {
-    metadata.target() == TARGET && metadata.fields().field("params").is_some()
+    let fields = metadata.fields();
+    metadata.target() == TARGET
+        && ["tag", "id", "params"]
+            .iter()
+            .all(|f| fields.field(f).is_some())
 }
 
 // Keeps the default `callsite_enabled`: a cached answer would skip reading `applog.conf`.
@@ -160,13 +164,14 @@ impl<S: Subscriber> Layer<S> for FileLayer {
             let mut fields = AppFields::default();
             event.record(&mut fields);
             let AppFields {
+                tag,
                 id,
                 message,
                 params,
             } = fields;
             let separator = if params.is_empty() { "" } else { ", " };
             self.write(&format!(
-                "{level}, id={id}, {}{separator}{params}",
+                "{level}, tag={tag}, id={id}, {}{separator}{params}",
                 quote(&message)
             ));
         } else {
@@ -195,6 +200,7 @@ impl FileLayer {
 /// The fields that `applog!` puts in its event.
 #[derive(Default)]
 struct AppFields {
+    tag: String,
     id: String,
     message: String,
     params: String,
@@ -203,6 +209,7 @@ struct AppFields {
 impl Visit for AppFields {
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
+            "tag" => self.tag = value.into(),
             "id" => self.id = value.into(),
             "message" => self.message = value.into(),
             "params" => self.params = value.into(),

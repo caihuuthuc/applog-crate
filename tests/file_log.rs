@@ -23,7 +23,8 @@ fn writes_spec_line() {
     let Some(run) = run("writes_spec_line", None, || {
         applog!(
             error,
-            "PAY-0012",
+            PAY,
+            0012,
             "charge failed",
             P1("retry later"),
             P1(3),
@@ -38,7 +39,7 @@ fn writes_spec_line() {
     let (ts, rest) = lines[0].split_once(", ").unwrap();
     assert_eq!(
         rest,
-        r#"ERROR, id=PAY-0012, "charge failed", "retry later", 3, {"order_id":981}, {"items":["A1","B2"]}"#
+        r#"ERROR, tag=PAY, id=0012, "charge failed", "retry later", 3, {"order_id":981}, {"items":["A1","B2"]}"#
     );
     let ts = ts.strip_prefix("ts=").unwrap();
     assert!(chrono::DateTime::parse_from_rfc3339(ts).is_ok());
@@ -52,7 +53,8 @@ fn duplicate_keys_mixed_order_and_json_tail() {
     let Some(run) = run(name, None, || {
         applog!(
             info,
-            "PAY-0013",
+            PAY,
+            0013,
             "compare",
             P2("order_id", 981),
             P1("x, y"),
@@ -62,7 +64,7 @@ fn duplicate_keys_mixed_order_and_json_tail() {
         return;
     };
     let lines = run.lines();
-    let tail = lines[0].split_once("id=PAY-0013, ").unwrap().1;
+    let tail = lines[0].split_once("tag=PAY, id=0013, ").unwrap().1;
     assert_eq!(
         tail,
         r#""compare", {"order_id":981}, "x, y", {"order_id":982}"#
@@ -74,15 +76,15 @@ fn duplicate_keys_mixed_order_and_json_tail() {
 #[test]
 fn no_params_and_multiline_message() {
     let Some(run) = run("no_params_and_multiline_message", None, || {
-        applog!(info, "T-1", format!("a\n{}", 1));
-        applog!(warn, "T-2", "b",);
+        applog!(info, T, 1, format!("a\n{}", 1));
+        applog!(warn, T, 2, "b",);
     }) else {
         return;
     };
     let lines = run.lines();
     assert_eq!(lines.len(), 2);
-    assert!(lines[0].ends_with(r#", INFO, id=T-1, "a\n1""#));
-    assert!(lines[1].ends_with(r#", WARN, id=T-2, "b""#));
+    assert!(lines[0].ends_with(r#", INFO, tag=T, id=1, "a\n1""#));
+    assert!(lines[1].ends_with(r#", WARN, tag=T, id=2, "b""#));
 }
 
 #[test]
@@ -92,7 +94,7 @@ fn disabled_level_does_not_evaluate_arguments() {
     }
     let name = "disabled_level_does_not_evaluate_arguments";
     let Some(run) = run(name, None, || {
-        applog!(debug, "T-1", boom(), P1(boom()), P2("k", boom()));
+        applog!(debug, T, 1, boom(), P1(boom()), P2("k", boom()));
     }) else {
         return;
     };
@@ -103,16 +105,16 @@ fn disabled_level_does_not_evaluate_arguments() {
 fn level_changes_while_running() {
     let name = "level_changes_while_running";
     let Some(run) = run(name, Some("level=info"), || {
-        applog!(debug, "T-1", "x");
+        applog!(debug, T, 1, "x");
         fs::write("applog.conf", "level=debug").unwrap();
         wait_for_reload();
-        applog!(debug, "T-2", "x");
+        applog!(debug, T, 2, "x");
         fs::write("applog.conf", "level=loud").unwrap();
         wait_for_reload();
-        applog!(debug, "T-3", "x");
+        applog!(debug, T, 3, "x");
         fs::remove_file("applog.conf").unwrap();
         wait_for_reload();
-        applog!(debug, "T-4", "x");
+        applog!(debug, T, 4, "x");
     }) else {
         return;
     };
@@ -131,7 +133,7 @@ fn concurrent_first_calls_keep_every_line() {
                 scope.spawn(move || {
                     barrier.wait();
                     for n in 0..500 {
-                        applog!(info, "T-1", "x", P2("t", t), P2("n", n));
+                        applog!(info, T, 1, "x", P2("t", t), P2("n", n));
                     }
                 });
             }
@@ -144,11 +146,11 @@ fn concurrent_first_calls_keep_every_line() {
     assert!(
         lines
             .iter()
-            .all(|l| l.starts_with("ts=") && l.matches(", id=").count() == 1)
+            .all(|l| l.starts_with("ts=") && l.matches(", tag=").count() == 1)
     );
     let tails: HashSet<_> = lines
         .iter()
-        .map(|l| l.split_once("id=T-1, ").unwrap().1)
+        .map(|l| l.split_once("tag=T, id=1, ").unwrap().1)
         .collect();
     assert_eq!(tails.len(), 4000);
 }
@@ -162,7 +164,7 @@ fn works_from_tokio_tasks() {
                 .map(|n| {
                     tokio::spawn(async move {
                         tokio::task::yield_now().await;
-                        applog!(info, "T-1", "x", P2("n", n));
+                        applog!(info, T, 1, "x", P2("n", n));
                         tokio::task::yield_now().await;
                     })
                 })
@@ -182,12 +184,12 @@ fn display_that_logs_does_not_deadlock() {
     struct Noisy;
     impl fmt::Display for Noisy {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            applog!(info, "T-2", "inner");
+            applog!(info, T, 2, "inner");
             f.write_str("noisy")
         }
     }
     let Some(run) = run("display_that_logs_does_not_deadlock", None, || {
-        applog!(info, "T-1", "outer", P1(Noisy));
+        applog!(info, T, 1, "outer", P1(Noisy));
     }) else {
         return;
     };
@@ -200,10 +202,10 @@ fn paths_stay_after_chdir() {
         applog::init();
         fs::create_dir("other").unwrap();
         env::set_current_dir("other").unwrap();
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
         fs::write("../applog.conf", "level=debug").unwrap();
         wait_for_reload();
-        applog!(debug, "T-2", "x");
+        applog!(debug, T, 2, "x");
     }) else {
         return;
     };
@@ -218,7 +220,7 @@ fn rotated_name_and_keep() {
         for day in 1..=5 {
             fs::write(format!("logs/app.2020-01-0{day}.log"), "").unwrap();
         }
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
     }) else {
         return;
     };
@@ -231,7 +233,7 @@ fn rotated_name_and_keep() {
 #[test]
 fn hourly_name() {
     let Some(run) = run("hourly_name", Some("rotation=hourly"), || {
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
     }) else {
         return;
     };
@@ -244,16 +246,16 @@ fn unwritable_file_goes_to_stderr_then_recovers() {
     let name = "unwritable_file_goes_to_stderr_then_recovers";
     let Some(run) = run(name, None, || {
         fs::write("logs", "a file, not a directory").unwrap();
-        applog!(info, "T-1", "x");
-        applog!(info, "T-2", "x");
+        applog!(info, T, 1, "x");
+        applog!(info, T, 2, "x");
         fs::remove_file("logs").unwrap();
         wait_for_reload();
-        applog!(info, "T-3", "y");
+        applog!(info, T, 3, "y");
     }) else {
         return;
     };
-    assert!(run.stderr.contains(r#"id=T-1, "x""#));
-    assert!(run.stderr.contains(r#"id=T-2, "x""#));
+    assert!(run.stderr.contains(r#"tag=T, id=1, "x""#));
+    assert!(run.stderr.contains(r#"tag=T, id=2, "x""#));
     // Not one attempt to open the file per line.
     assert_eq!(run.stderr.matches("cannot write").count(), 1);
     assert_eq!(run.ids(), ["T-3"]);
@@ -267,7 +269,7 @@ fn restart_keeps_the_lines_of_today() {
         fs::create_dir("logs").unwrap();
         fs::write("logs/app.2020-01-01.log", "").unwrap();
         fs::write(format!("logs/app.{today}.log"), "before restart\n").unwrap();
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
     }) else {
         return;
     };
@@ -290,7 +292,7 @@ fn only_own_log_files_are_deleted() {
         ] {
             fs::write(format!("logs/{file}"), "").unwrap();
         }
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
     }) else {
         return;
     };
@@ -315,7 +317,7 @@ fn switching_from_hourly_keeps_the_current_file() {
         for hour in 0..5 {
             fs::write(format!("logs/app.{today}-0{hour}.log"), "").unwrap();
         }
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
     }) else {
         return;
     };
@@ -330,7 +332,7 @@ fn half_written_line_does_not_swallow_the_next() {
         let today = chrono::Local::now().format("%Y-%m-%d");
         fs::create_dir("logs").unwrap();
         fs::write(format!("logs/app.{today}.log"), "ts=2026-12").unwrap();
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
     }) else {
         return;
     };
@@ -342,11 +344,11 @@ fn half_written_line_does_not_swallow_the_next() {
 #[test]
 fn deleted_file_is_created_again() {
     let Some(run) = run("deleted_file_is_created_again", None, || {
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
         fs::remove_dir_all("logs").unwrap();
         wait_for_reload();
-        applog!(info, "T-2", "x");
-        applog!(info, "T-3", "x");
+        applog!(info, T, 2, "x");
+        applog!(info, T, 3, "x");
     }) else {
         return;
     };
@@ -356,13 +358,13 @@ fn deleted_file_is_created_again() {
 #[test]
 fn replaced_file_is_noticed() {
     let Some(run) = run("replaced_file_is_noticed", None, || {
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
         let today = chrono::Local::now().format("%Y-%m-%d");
         let path = format!("logs/app.{today}.log");
         fs::rename(&path, "old.log").unwrap();
         fs::write(&path, "").unwrap();
         wait_for_reload();
-        applog!(info, "T-2", "x");
+        applog!(info, T, 2, "x");
     }) else {
         return;
     };
@@ -373,7 +375,7 @@ fn replaced_file_is_noticed() {
 fn lines_also_go_to_stderr_when_the_file_cannot_be_opened_again() {
     let name = "lines_also_go_to_stderr_when_the_file_cannot_be_opened_again";
     let Some(run) = run(name, None, || {
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
         let today = chrono::Local::now().format("%Y-%m-%d");
         let path = format!("logs/app.{today}.log");
         fs::rename(&path, "old.log").unwrap();
@@ -383,17 +385,17 @@ fn lines_also_go_to_stderr_when_the_file_cannot_be_opened_again() {
         readonly.set_readonly(true);
         fs::set_permissions(&path, readonly).unwrap();
         wait_for_reload();
-        applog!(info, "T-2", "x");
+        applog!(info, T, 2, "x");
         wait_for_reload();
-        applog!(info, "T-3", "x");
+        applog!(info, T, 3, "x");
         fs::set_permissions(&path, writable).unwrap();
         wait_for_reload();
-        applog!(info, "T-4", "x");
+        applog!(info, T, 4, "x");
     }) else {
         return;
     };
     assert_eq!(run.stderr.matches("cannot open").count(), 1);
-    assert!(run.stderr.contains("id=T-2") && run.stderr.contains("id=T-3"));
-    assert!(!run.stderr.contains("id=T-1") && !run.stderr.contains("id=T-4"));
+    assert!(run.stderr.contains("tag=T, id=2") && run.stderr.contains("tag=T, id=3"));
+    assert!(!run.stderr.contains("tag=T, id=1") && !run.stderr.contains("tag=T, id=4"));
     assert_eq!(run.ids(), ["T-4"]);
 }

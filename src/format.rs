@@ -35,17 +35,35 @@ pub fn P2(key: impl Display, value: impl Serialize) -> String {
     format!("{{{}:{}}}", quote(&text(key)), json(value))
 }
 
-/// An id is written without quotes, so it must not contain separators.
-pub const fn valid_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    let mut i = 0;
+/// A tag: an ASCII capital letter, then capital letters, digits and `_`.
+pub const fn valid_tag(tag: &str) -> bool {
+    let bytes = tag.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_uppercase() {
+        return false;
+    }
+    let mut i = 1;
     while i < bytes.len() {
-        if !(bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b'.')) {
+        if !(bytes[i].is_ascii_uppercase() || bytes[i].is_ascii_digit() || bytes[i] == b'_') {
             return false;
         }
         i += 1;
     }
-    !bytes.is_empty()
+    true
+}
+
+/// An id: ASCII digits only, not all zeros, so that the log line shows it as in the source.
+pub const fn valid_number(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut nonzero = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            return false;
+        }
+        nonzero |= bytes[i] != b'0';
+        i += 1;
+    }
+    nonzero
 }
 
 fn json(value: impl Serialize) -> String {
@@ -116,10 +134,18 @@ mod tests {
     }
 
     #[test]
-    fn id_characters() {
-        assert!(valid_id("PAY-0012") && valid_id("a_b.1"));
-        for bad in ["", "a b", "a,b", "a\n", "é"] {
-            assert!(!valid_id(bad));
+    fn tag_characters() {
+        assert!(valid_tag("PAY") && valid_tag("A") && valid_tag("DB_2"));
+        for bad in ["", "pay", "Pay", "_PAY", "2PAY", "PA-Y", "r#PAY", "É"] {
+            assert!(!valid_tag(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn number_characters() {
+        assert!(valid_number("12") && valid_number("005") && valid_number("1"));
+        for bad in ["", "0", "000", "-5", "0x1F", "1_000", "5u8", "\"5\"", "1.0"] {
+            assert!(!valid_number(bad), "{bad}");
         }
     }
 

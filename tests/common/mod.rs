@@ -63,7 +63,13 @@ impl Run {
     }
 
     pub fn ids(&self) -> Vec<String> {
-        let id = |line: &String| line.split(", ").nth(2).unwrap().replace("id=", "");
+        // `tag=T, id=1` as `T-1`.
+        let id = |line: &String| {
+            let mut fields = line.split(", ").skip(2);
+            let tag = fields.next().unwrap().replace("tag=", "");
+            let id = fields.next().unwrap().replace("id=", "");
+            format!("{tag}-{id}")
+        };
         self.lines().iter().map(id).collect()
     }
 }

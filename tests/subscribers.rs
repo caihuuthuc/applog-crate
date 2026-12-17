@@ -48,7 +48,7 @@ fn layer_joins_app_subscriber_without_blocking_others() {
             .with(Counter);
         tracing::subscriber::set_global_default(subscriber).unwrap();
         tracing::debug!(target: "lib", "x");
-        applog!(info, "T-1", "y");
+        applog!(info, T, 1, "y");
         assert_eq!(COUNT.load(Ordering::Relaxed), 2);
     }) else {
         return;
@@ -63,7 +63,7 @@ fn foreign_subscriber_without_layer_warns_once() {
     let Some(run) = run(name, None, || {
         tracing::subscriber::set_global_default(tracing_subscriber::registry()).unwrap();
         for _ in 0..2 {
-            applog!(info, "T-1", "x");
+            applog!(info, T, 1, "x");
         }
     }) else {
         return;
@@ -77,7 +77,7 @@ fn thread_local_subscriber_without_layer_warns() {
     let name = "thread_local_subscriber_without_layer_warns";
     let Some(run) = run(name, None, || {
         let _guard = tracing::subscriber::set_default(tracing_subscriber::registry());
-        applog!(info, "T-1", "x");
+        applog!(info, T, 1, "x");
     }) else {
         return;
     };
@@ -90,8 +90,8 @@ fn thread_outside_a_thread_local_layer_is_logged() {
     let Some(run) = run(name, None, || {
         let subscriber = tracing_subscriber::registry().with(applog::layer());
         let _guard = tracing::subscriber::set_default(subscriber);
-        applog!(info, "T-1", "x");
-        std::thread::spawn(|| applog!(info, "T-2", "x"))
+        applog!(info, T, 1, "x");
+        std::thread::spawn(|| applog!(info, T, 2, "x"))
             .join()
             .unwrap();
     }) else {
@@ -107,11 +107,14 @@ fn foreign_event_with_the_applog_target_keeps_its_content() {
     let Some(run) = run(name, None, || {
         applog::init();
         tracing::warn!(target: "applog", user = 5, "login failed");
+        tracing::warn!(target: "applog", params = "p", id = "7", "has params");
     }) else {
         return;
     };
     let lines = run.lines();
     assert!(lines[0].ends_with(r#", WARN, target=applog, "login failed", {"user":5}"#));
+    let end = r#", WARN, target=applog, "has params", {"params":"p"}, {"id":"7"}"#;
+    assert!(lines[1].ends_with(end), "{}", lines[1]);
 }
 
 #[test]
@@ -124,7 +127,7 @@ fn unwanted_levels_are_rejected_by_tracing_itself() {
         assert_eq!(LevelFilter::current(), LevelFilter::INFO);
         std::fs::write("applog.conf", "level=info\nlib_level=debug").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        applog!(trace, "T-1", "x");
+        applog!(trace, T, 1, "x");
         assert_eq!(LevelFilter::current(), LevelFilter::DEBUG);
     });
 }
@@ -138,7 +141,7 @@ fn thread_local_layer_survives_a_level_change() {
         // The same call sites before and after the change: tracing caches each of them.
         for n in 0..4 {
             tracing::error!(target: "lib", n, "x");
-            applog!(error, "T-1", "x", P2("n", n));
+            applog!(error, T, 1, "x", P2("n", n));
             if n == 0 {
                 std::fs::write("applog.conf", "level=debug").unwrap();
                 std::thread::sleep(std::time::Duration::from_millis(1100));

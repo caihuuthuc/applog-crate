@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Panics when two `applog!` calls in the `.rs` files under `dir` have the same id.
+/// Panics when two `applog!` calls in the `.rs` files under `dir` have the same tag and id.
+/// Leading zeros do not count: `PAY, 5` and `PAY, 005` are the same.
 ///
 /// Skips hidden directories, links, and build directories: those with a `CACHEDIR.TAG`, and
 /// `target` next to a `Cargo.toml`.
-/// Does not see an id passed through another macro.
+/// Does not see a tag or id passed through another macro.
 ///
 /// ```no_run
 /// // In a #[test] of your project:
@@ -60,7 +61,7 @@ fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// The line number and id of every `applog!` call.
+/// The line number of every `applog!` call, with its tag and id as `PAY, 5`.
 fn find_ids(source: &str) -> Vec<(usize, String)> {
     let tokens = tokens(source);
     let call = |window: &[(usize, Token)]| match window {
@@ -70,16 +71,20 @@ fn find_ids(source: &str) -> Vec<(usize, String)> {
             (_, Token::Punct('(' | '[' | '{')),
             (_, Token::Ident(_)),
             (_, Token::Punct(',')),
-            (_, Token::Str(id)),
-        ] if name == "applog" => Some((*line, id.clone())),
+            (_, Token::Ident(tag)),
+            (_, Token::Punct(',')),
+            (_, Token::Num(id)),
+        ] if name == "applog" => Some((*line, format!("{tag}, {}", id.trim_start_matches('0')))),
         _ => None,
     };
-    tokens.windows(6).filter_map(call).collect()
+    tokens.windows(8).filter_map(call).collect()
 }
 
 enum Token {
     Ident(String),
-    Str(String),
+    Num(String),
+    /// A string literal. Its content does not matter, only that it is not code.
+    Str,
     Punct(char),
 }
 
@@ -118,7 +123,7 @@ fn tokens(source: &str) -> Vec<(usize, Token)> {
                 while i < chars.len() && chars[i] != '"' {
                     i += if chars[i] == '\\' { 2 } else { 1 };
                 }
-                token = Some(Token::Str(text(start + 1, i)));
+                token = Some(Token::Str);
                 i += 1;
             }
             // A character such as '"' or '\'', otherwise the start of a lifetime.
@@ -143,11 +148,17 @@ fn tokens(source: &str) -> Vec<(usize, Token)> {
                     let end = (open..chars.len())
                         .find(|end| is_end(*end))
                         .unwrap_or(chars.len());
-                    token = Some(Token::Str(text(open, end)));
+                    token = Some(Token::Str);
                     i = end + 1 + hashes;
                 } else {
                     token = Some(Token::Ident(word));
                 }
+            }
+            c if c.is_ascii_digit() => {
+                while at(i).is_alphanumeric() || at(i) == '_' {
+                    i += 1;
+                }
+                token = Some(Token::Num(text(start, i)));
             }
             c => {
                 i += 1;
@@ -172,18 +183,18 @@ mod tests {
     #[test]
     fn finds_calls_but_not_comments_or_strings() {
         let src = r##"
-applog!(info, "A-1", "x");
-// applog!(info, "NO-1", "x");
-/* a /* applog!(info, "NO-2", "x"); */ b */
-let s = "applog!(info, \"NO-3\", 1)"; let r = r#"applog!(info, "NO-4", "x")"#;
+applog!(info, A, 1, "x");
+// applog!(info, NO, 1, "x");
+/* a /* applog!(info, NO, 2, "x"); */ b */
+let s = "applog!(info, NO, 3, 1)"; let r = r#"applog!(info, NO, 4, "x")"#;
 let q = '"'; fn f<'a>(x: &'a str) { applog::applog!(
     error,
-    "A-2", "x"); }
-applog! { warn, "A-3", "x" }
+    A, 2, "x"); }
+applog! { warn, A, 3, "x" }
 let e = '\''; let u = '\u{22}'; let m = "two
-lines"; applog!(info, "A-4", "x");
+lines"; applog!(info, A_2, 0004, "x");
 "##;
-        let expected = [(2, "A-1"), (6, "A-2"), (9, "A-3"), (11, "A-4")];
+        let expected = [(2, "A, 1"), (6, "A, 2"), (9, "A, 3"), (11, "A_2, 4")];
         assert_eq!(find_ids(src), expected.map(|(n, id)| (n, id.to_string())));
     }
 
@@ -193,7 +204,7 @@ lines"; applog!(info, "A-4", "x");
         fs::write(path, text).unwrap();
     }
 
-    const CALL: &str = r#"applog!(info, "A-1", "x");"#;
+    const CALL: &str = r#"applog!(info, A, 1, "x");"#;
 
     #[test]
     fn unique_ids_pass() {
@@ -209,22 +220,22 @@ lines"; applog!(info, "A-4", "x");
         ] {
             write(dir.path(), name, CALL);
         }
-        write(dir.path(), "sub/b.rs", r#"applog!(info, "A-2", "x");"#);
+        write(dir.path(), "sub/b.rs", r#"applog!(info, A, 2, "x");"#);
         assert_unique_ids(dir.path());
     }
 
     #[test]
     fn duplicates_are_reported_with_location() {
         let dir = tempfile::tempdir().unwrap();
-        let second = r#"applog!(info, "A-2", "x");"#;
+        let second = r#"applog!(info, A, 2, "x");"#;
         write(dir.path(), "a.rs", &format!("{CALL}\n{second}"));
         write(dir.path(), "sub/b.rs", &format!("\n\n{CALL}"));
         let panic = std::panic::catch_unwind(|| assert_unique_ids(dir.path())).unwrap_err();
         let msg = panic.downcast_ref::<String>().unwrap();
-        for part in ["A-1", "a.rs:1", "b.rs:3"] {
+        for part in ["A, 1", "a.rs:1", "b.rs:3"] {
             assert!(msg.contains(part), "{msg}");
         }
-        assert!(!msg.contains("A-2"), "{msg}");
+        assert!(!msg.contains("A, 2"), "{msg}");
     }
 
     #[test]
@@ -233,6 +244,26 @@ lines"; applog!(info, "A-4", "x");
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "a.rs", CALL);
         write(dir.path(), "target/mod.rs", CALL);
+        assert_unique_ids(dir.path());
+    }
+
+    #[test]
+    fn leading_zeros_count_as_the_same_id() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.rs", r#"applog!(info, PAY, 5, "x");"#);
+        write(dir.path(), "b.rs", r#"applog!(info, PAY, 005, "x");"#);
+        let panic = std::panic::catch_unwind(|| assert_unique_ids(dir.path())).unwrap_err();
+        let msg = panic.downcast_ref::<String>().unwrap();
+        for part in ["PAY, 5", "a.rs:1", "b.rs:1"] {
+            assert!(msg.contains(part), "{msg}");
+        }
+    }
+
+    #[test]
+    fn the_same_number_under_other_tags_is_fine() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = r#"applog!(info, PAY, 5, "x"); applog!(info, APP, 5, "x");"#;
+        write(dir.path(), "a.rs", calls);
         assert_unique_ids(dir.path());
     }
 
