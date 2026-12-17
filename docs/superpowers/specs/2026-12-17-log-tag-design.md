@@ -12,7 +12,7 @@ Thay id dạng chuỗi `"PAY-0012"` bằng hai phần: tag (chữ, chỉ khu v�
 - Id là số nguyên dương, chỉ gồm chữ số. In đúng như viết trong code: `005` in `005`.
 - Duy nhất theo cặp tag và số. `PAY, 12` và `APP, 12` cùng tồn tại được.
 - Không giữ kiểu cũ `"PAY-0012"`: code cũ phải sửa.
-- Agent tìm trong source bằng `PAY, 12` để ra dòng đã ghi `tag=PAY, id=12`.
+- Agent tìm trong source bằng `rg -U '\bPAY,\s*0*12\b'` để ra dòng đã ghi `tag=PAY, id=12`. Không tìm chuỗi `PAY, 12` vì rustfmt có thể tách tag và số ra hai dòng.
 
 ## Cách làm đã cân nhắc
 

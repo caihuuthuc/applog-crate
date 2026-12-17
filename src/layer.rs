@@ -131,7 +131,11 @@ fn absolute(path: PathBuf) -> PathBuf {
 
 /// Whether the event comes from `applog!`, not from other code that uses the same target.
 fn is_app(metadata: &Metadata<'_>) -> bool {
-    metadata.target() == TARGET && metadata.fields().field("params").is_some()
+    let fields = metadata.fields();
+    metadata.target() == TARGET
+        && ["tag", "id", "params"]
+            .iter()
+            .all(|f| fields.field(f).is_some())
 }
 
 // Keeps the default `callsite_enabled`: a cached answer would skip reading `applog.conf`.

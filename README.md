@@ -133,7 +133,7 @@ Paste this into the `AGENTS.md` or `CLAUDE.md` of the project that uses the crat
 - Log file: `logs/app.<date>.log`, one event per line:
   `ts=<local time>, LEVEL, tag=<tag>, id=<number>, "message", <P1 or {"key":value}>, ...`
 - Everything after `id=<number>, `, wrapped in `[ ]`, is a JSON array.
-- Every call site has a unique pair of tag and number. To find the code that wrote `tag=PAY, id=12`, search the source for `PAY, 12`.
+- Every call site has a unique pair of tag and number. To find the code that wrote `tag=PAY, id=12`, run `rg -U '\bPAY,\s*0*12\b'` in the source: rustfmt may put the tag and the number on separate lines.
 - A line with `target` instead of `tag` and `id` comes from a library.
 - For more detail, set `level=debug` in `applog.conf`. It applies after about 1 second, without a restart.
 - To add a log line: `applog!(level, AREA, 1, "message", P1(value), P2("key", value))`. The tag is capital letters, digits and `_`; the number is digits only, greater than 0, and not used yet with that tag.

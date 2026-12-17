@@ -70,6 +70,12 @@ pub mod __private {
 /// ```compile_fail
 /// applog::applog!(info, APP, 0, "m");
 /// ```
+///
+/// The form of version 0.1, with the id as a string, names the new form in its error:
+///
+/// ```compile_fail
+/// applog::applog!(info, "PAY-12", "m");
+/// ```
 #[macro_export]
 macro_rules! applog {
     ($level:ident, $tag:ident, $id:literal, $msg:expr
@@ -99,4 +105,9 @@ macro_rules! applog {
             );
         }
     }};
+    ($level:ident, $id:literal $($rest:tt)*) => {
+        ::core::compile_error!(
+            "applog 0.2 takes a tag and a number instead of a string id: applog!(info, PAY, 12, \"message\")"
+        )
+    };
 }

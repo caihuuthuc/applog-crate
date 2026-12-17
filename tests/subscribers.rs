@@ -107,11 +107,14 @@ fn foreign_event_with_the_applog_target_keeps_its_content() {
     let Some(run) = run(name, None, || {
         applog::init();
         tracing::warn!(target: "applog", user = 5, "login failed");
+        tracing::warn!(target: "applog", params = "p", id = "7", "has params");
     }) else {
         return;
     };
     let lines = run.lines();
     assert!(lines[0].ends_with(r#", WARN, target=applog, "login failed", {"user":5}"#));
+    let end = r#", WARN, target=applog, "has params", {"params":"p"}, {"id":"7"}"#;
+    assert!(lines[1].ends_with(end), "{}", lines[1]);
 }
 
 #[test]
