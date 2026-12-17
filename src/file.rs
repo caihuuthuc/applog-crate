@@ -1,0 +1,182 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use crate::config::{Rotation, Settings, warn};
+
+/// How long to wait after an error before opening the file again.
+const RETRY: Duration = Duration::from_secs(1);
+
+/// The current log file. Starts a new one when the date in the file name changes.
+#[derive(Default)]
+pub(crate) struct LogFile {
+    /// The open file and the date in its name.
+    open: Option<(File, String)>,
+    failed_at: Option<Instant>,
+}
+
+impl LogFile {
+    /// Writes `rest` as one line after the time. A line that cannot be written goes to stderr.
+    pub fn write(&mut self, settings: &Settings, rest: &str) {
+        let now = chrono::Local::now();
+        let ts = now.format("%Y-%m-%dT%H:%M:%S%.3f%:z");
+        let line = format!("ts={ts}, {rest}\n");
+        if self.failed_at.is_none_or(|at| at.elapsed() >= RETRY) {
+            let date = now.format(match settings.rotation {
+                Rotation::Daily => "%Y-%m-%d",
+                Rotation::Hourly => "%Y-%m-%d-%H",
+            });
+            match self.append(settings, &date.to_string(), line.as_bytes()) {
+                Ok(()) => {
+                    self.failed_at = None;
+                    return;
+                }
+                Err(error) => {
+                    self.open = None;
+                    self.failed_at = Some(Instant::now());
+                    let file = settings.file.display();
+                    warn(&format!("cannot write {file}: {error}"));
+                }
+            }
+        }
+        let _ = io::stderr().write_all(line.as_bytes());
+    }
+
+    fn append(&mut self, settings: &Settings, date: &str, line: &[u8]) -> io::Result<()> {
+        if self.open.as_ref().is_none_or(|(_, open)| open != date) {
+            self.open = Some((open(settings, date)?, date.to_owned()));
+            if let Err(error) = prune(settings, date) {
+                warn(&format!("cannot delete old log files: {error}"));
+            }
+        }
+        match &mut self.open {
+            Some((file, _)) => file.write_all(line),
+            None => Ok(()),
+        }
+    }
+}
+
+/// What is around the date in the name of a log file: `app.` and `.log`.
+fn name_parts(settings: &Settings) -> (String, String) {
+    let stem = settings.file.file_stem().unwrap_or_default();
+    let suffix = settings.file.extension();
+    (
+        format!("{}.", stem.to_string_lossy()),
+        suffix.map_or(String::new(), |s| format!(".{}", s.to_string_lossy())),
+    )
+}
+
+fn open(settings: &Settings, date: &str) -> io::Result<File> {
+    let (prefix, suffix) = name_parts(settings);
+    let path = settings
+        .file
+        .with_file_name(format!("{prefix}{date}{suffix}"));
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
+    // After a crash or a full disk the last line can lack its end.
+    if file.seek(SeekFrom::End(0))? > 0 {
+        let mut last = [0];
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+        if last != *b"\n" {
+            file.write_all(b"\n")?;
+        }
+    }
+    Ok(file)
+}
+
+/// Deletes the oldest log files until `keep` are left, never the one of `current`.
+fn prune(settings: &Settings, current: &str) -> io::Result<()> {
+    if settings.keep == 0 {
+        return Ok(());
+    }
+    let (prefix, suffix) = name_parts(settings);
+    let mut old: Vec<(String, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(settings.file.parent().unwrap_or(&settings.file))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let date = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&prefix)?.strip_suffix(&suffix));
+        if let Some(date) = date.filter(|date| is_file_date(date) && *date != current) {
+            old.push((date.to_owned(), entry.path()));
+        }
+    }
+    old.sort();
+    let surplus = old.len().saturating_sub(settings.keep - 1);
+    // A file that another program holds open must not keep the others from being deleted.
+    let mut result = Ok(());
+    for (_, path) in &old[..surplus] {
+        result = result.and(fs::remove_file(path));
+    }
+    result
+}
+
+/// `2026-12-17` or `2026-12-17-14`.
+fn is_file_date(text: &str) -> bool {
+    matches!(text.len(), 10 | 13)
+        && text.bytes().enumerate().all(|(i, byte)| match i {
+            4 | 7 | 10 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn settings(dir: &Path, keep: usize) -> Settings {
+        Settings {
+            file: dir.join("app.log"),
+            keep,
+            ..Settings::default()
+        }
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let entries = fs::read_dir(dir).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn new_date_starts_a_file_and_deletes_the_oldest() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = settings(dir.path(), 2);
+        let mut log = LogFile::default();
+        for date in ["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-03"] {
+            log.append(&settings, date, b"x\n").unwrap();
+        }
+        assert_eq!(
+            names(dir.path()),
+            ["app.2026-01-02.log", "app.2026-01-03.log"]
+        );
+        // The clock goes back: the current file is the oldest, and stays.
+        log.append(&settings, "2026-01-01", b"y\n").unwrap();
+        assert_eq!(
+            names(dir.path()),
+            ["app.2026-01-01.log", "app.2026-01-03.log"]
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_deleted_does_not_stop_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        // Deleting a directory as a file fails.
+        fs::create_dir(dir.path().join("app.2020-01-01.log")).unwrap();
+        fs::write(dir.path().join("app.2020-01-02.log"), "").unwrap();
+        assert!(prune(&settings(dir.path(), 1), "2026-01-01").is_err());
+        assert_eq!(names(dir.path()), ["app.2020-01-01.log"]);
+    }
+}

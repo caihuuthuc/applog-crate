@@ -51,6 +51,7 @@ keep=14
 ```
 
 - Changes to `level` and `lib_level` apply after about 1 second, without a restart. The other keys need a restart.
+- A key that you remove goes back to its default. If the file is missing or empty while the app runs, the levels stay as they are.
 - Save the file as UTF-8. Invalid values are ignored and reported on stderr.
 - An app started from a shortcut may run in another directory. Set "Start in" on the shortcut.
 
@@ -72,9 +73,10 @@ ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed
 ## Rotation
 
 - `file=logs/app.log` creates `logs/app.2026-12-17.log`, or `logs/app.2026-12-17-14.log` with `hourly`.
-- The date and hour in the file name are in **UTC**. In Vietnam (UTC+7), `daily` starts a new file at 07:00.
+- The date and hour in the file name are in local time, like `ts`. `daily` starts a new file at midnight.
 - The size of a file is not limited.
 - When there are more than `keep` log files, the oldest are deleted. Only files named exactly like `app.<date>.log` count.
+- When a file cannot be written, lines go to stderr. applog tries the file again after 1 second.
 - Give every app its own `file`. Two apps that write the same file share its `keep` limit.
 
 ## Apps with their own `tracing` subscriber
@@ -91,8 +93,11 @@ tracing::subscriber::set_global_default(subscriber).unwrap();
 ```
 
 - **Attach an `EnvFilter` to its own layer, as above.** Added with `.with(EnvFilter::...)`, it filters every layer, so lines can be missing from the log file without a warning.
+- Do not wrap `applog::layer()` in `reload::Layer`: the levels already change while the app runs, and applog would warn that it cannot find its layer.
 - Do not use `set_default` or `with_default`: they cover only one thread. applog warns on stderr when a line has no `applog::layer()` to go to.
 - The other layers of the app still get all library logs. An `applog!` line that `level` turns off reaches no layer.
+
+If the app builds `tracing` with a `max_level_*` or `release_max_level_*` feature, lines above that level are not in the program at all. `applog.conf` cannot turn them on, and applog warns about it on stderr.
 
 ## Checking for duplicate ids
 
@@ -105,7 +110,7 @@ fn log_ids_are_unique() {
 }
 ```
 
-For a project with several crates, pass their common root directory. Ids passed through another macro that wraps `applog!` are not checked.
+For a project with several crates, pass their common root directory. Ids passed through another macro that wraps `applog!` are not checked, and links to other directories are not followed.
 
 ## For AI agents
 
@@ -113,7 +118,7 @@ Paste this into the `AGENTS.md` or `CLAUDE.md` of the project that uses the crat
 
 ```markdown
 ## Logs
-- Log file: `logs/app.<UTC date>.log`, one event per line:
+- Log file: `logs/app.<date>.log`, one event per line:
   `ts=<local time>, LEVEL, id=<id>, "message", <P1 or {"key":value}>, ...`
 - Everything after `id=<id>, `, wrapped in `[ ]`, is a JSON array.
 - Every call site has a unique `id`. Search the source for the id of a log line to find the code that wrote it.

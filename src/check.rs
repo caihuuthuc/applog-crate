@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 /// Panics when two `applog!` calls in the `.rs` files under `dir` have the same id.
 ///
-/// Skips `target` and hidden directories. Does not see an id passed through another macro.
+/// Skips `target`, hidden directories and links. Does not see an id passed through another macro.
 ///
 /// ```no_run
 /// // In a #[test] of your project:
@@ -34,17 +34,22 @@ pub fn assert_unique_ids(dir: impl AsRef<Path>) {
 
 #[track_caller]
 fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
-    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
-        .and_then(|entries| entries.map(|e| e.map(|e| e.path())).collect())
+    let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)
+        .and_then(|entries| entries.collect())
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
-    paths.sort();
-    for path in paths {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if path.is_dir() {
+    entries.sort_by_key(|entry| entry.path());
+    for entry in entries {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Does not follow links, which can lead back to a parent directory.
+        let kind = entry
+            .file_type()
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        if kind.is_dir() {
             if name != "target" && !name.starts_with('.') {
                 collect_files(&path, files);
             }
-        } else if name.ends_with(".rs") {
+        } else if kind.is_file() && name.ends_with(".rs") {
             files.push(path);
         }
     }
@@ -213,5 +218,27 @@ lines"; applog!(info, "A-4", "x");
     #[should_panic(expected = "no-such-dir")]
     fn missing_directory_fails() {
         assert_unique_ids("no-such-dir");
+    }
+
+    #[test]
+    fn links_are_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.rs", CALL);
+        let link = dir.path().join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        // A junction, because a symbolic link needs special rights on Windows.
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .args([&link, dir.path()])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(link.join("a.rs").exists());
+        assert_unique_ids(dir.path());
     }
 }

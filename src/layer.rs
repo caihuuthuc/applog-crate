@@ -1,7 +1,4 @@
-use std::error::Error;
 use std::fmt::Debug;
-use std::fs;
-use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, OnceLock, PoisonError};
@@ -9,12 +6,13 @@ use std::time::Instant;
 
 use serde::Serialize;
 use tracing::field::{Field, Visit};
+use tracing::level_filters::{LevelFilter, STATIC_MAX_LEVEL};
 use tracing::{Event, Level, Metadata, Subscriber};
-use tracing_appender::rolling::{self, RollingFileAppender};
 use tracing_subscriber::layer::{Context, Filter, Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 
-use crate::config::{Rotation, Settings, Watcher, warn};
+use crate::config::{Settings, Watcher, warn};
+use crate::file::LogFile;
 use crate::format::{P2, quote, text};
 
 /// Target of the events sent by `applog!`.
@@ -60,7 +58,7 @@ where
 {
     state();
     FileLayer {
-        file: Mutex::new(None),
+        file: Mutex::new(LogFile::default()),
     }
     .with_filter(ReloadFilter)
 }
@@ -91,8 +89,13 @@ fn state() -> &'static State {
 /// Whether a line of this level is wanted, after re-reading `applog.conf` when it is time.
 fn allows(is_app: bool, level: &Level) -> bool {
     let state = state();
+    let before = state.watcher.max_level();
     for warning in state.watcher.poll(state.start.elapsed()) {
         warn(&warning);
+    }
+    if state.watcher.max_level() != before {
+        // Makes tracing ask for `max_level_hint` again.
+        tracing::callsite::rebuild_interest_cache();
     }
     state.watcher.allows(is_app, level)
 }
@@ -101,6 +104,16 @@ fn allows(is_app: bool, level: &Level) -> bool {
 /// with a per-layer filter it answers true even when that filter says no.
 pub fn enabled(level: &Level) -> bool {
     if !allows(true, level) {
+        return false;
+    }
+    if *level > STATIC_MAX_LEVEL {
+        static WARNED: Once = Once::new();
+        WARNED.call_once(|| {
+            warn(&format!(
+                "{level} lines are not written: a max_level feature of the tracing crate \
+                 limits this build to {STATIC_MAX_LEVEL}"
+            ));
+        });
         return false;
     }
     // This thread may use another subscriber than the one that has the layer.
@@ -115,24 +128,26 @@ fn absolute(path: PathBuf) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
 
-// Keeps the default `callsite_enabled` and `max_level_hint`: caching the answer
-// would break changing the level while the app runs.
+/// Whether the event comes from `applog!`, not from other code that uses the same target.
+fn is_app(metadata: &Metadata<'_>) -> bool {
+    metadata.target() == TARGET && metadata.fields().field("params").is_some()
+}
+
+// Keeps the default `callsite_enabled`: a cached answer would skip reading `applog.conf`.
 struct ReloadFilter;
 
 impl<S> Filter<S> for ReloadFilter {
     fn enabled(&self, metadata: &Metadata<'_>, _: &Context<'_, S>) -> bool {
-        allows(metadata.target() == TARGET, metadata.level())
+        allows(is_app(metadata), metadata.level())
+    }
+
+    fn max_level_hint(&self) -> Option<LevelFilter> {
+        Some(state().watcher.max_level())
     }
 }
 
 struct FileLayer {
-    file: Mutex<Option<OpenFile>>,
-}
-
-struct OpenFile {
-    appender: RollingFileAppender,
-    /// The date in the file name when old files were last deleted.
-    pruned_at: String,
+    file: Mutex<LogFile>,
 }
 
 impl<S: Subscriber> Layer<S> for FileLayer {
@@ -143,7 +158,7 @@ impl<S: Subscriber> Layer<S> for FileLayer {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let metadata = event.metadata();
         let level = metadata.level();
-        if metadata.target() == TARGET {
+        if is_app(metadata) {
             let mut fields = AppFields::default();
             event.record(&mut fields);
             let AppFields {
@@ -175,109 +190,8 @@ impl<S: Subscriber> Layer<S> for FileLayer {
 impl FileLayer {
     fn write(&self, rest: &str) {
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        let ts = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z");
-        let line = format!("ts={ts}, {rest}\n");
-        let settings = &state().settings;
-        if let Err(error) = append(&mut file, settings, line.as_bytes()) {
-            // Opens the file again on the next line.
-            *file = None;
-            warn(&format!(
-                "cannot write {}: {error}",
-                settings.file.display()
-            ));
-            let _ = io::stderr().write_all(line.as_bytes());
-        }
+        file.write(&state().settings, rest);
     }
-}
-
-fn append(
-    file: &mut Option<OpenFile>,
-    settings: &Settings,
-    line: &[u8],
-) -> Result<(), Box<dyn Error>> {
-    let file = match file {
-        Some(file) => file,
-        None => file.insert(OpenFile {
-            appender: open(settings)?,
-            pruned_at: String::new(),
-        }),
-    };
-    file.appender.write_all(line)?;
-
-    // The same date as tracing-appender puts in the file name: in UTC.
-    let date = chrono::Utc::now().format(match settings.rotation {
-        Rotation::Daily => "%Y-%m-%d",
-        Rotation::Hourly => "%Y-%m-%d-%H",
-    });
-    let date = date.to_string();
-    if file.pruned_at != date {
-        file.pruned_at = date;
-        if let Err(error) = prune(settings) {
-            warn(&format!("cannot delete old log files: {error}"));
-        }
-    }
-    Ok(())
-}
-
-// Not `RollingFileAppender::new`: it panics on errors.
-fn open(settings: &Settings) -> Result<RollingFileAppender, rolling::InitError> {
-    let file = &settings.file;
-    let mut builder = RollingFileAppender::builder()
-        .rotation(match settings.rotation {
-            Rotation::Daily => rolling::Rotation::DAILY,
-            Rotation::Hourly => rolling::Rotation::HOURLY,
-        })
-        .filename_prefix(file.file_stem().unwrap_or_default().to_string_lossy());
-    if let Some(extension) = file.extension() {
-        builder = builder.filename_suffix(extension.to_string_lossy());
-    }
-    builder.build(file.parent().unwrap_or(file))
-}
-
-/// Deletes the oldest log files until `keep` are left.
-///
-/// Not `max_log_files` of tracing-appender: after a restart it deletes a file too many,
-/// even the current one, and it also deletes files that only have a similar name.
-fn prune(settings: &Settings) -> io::Result<()> {
-    if settings.keep == 0 {
-        return Ok(());
-    }
-    let file = &settings.file;
-    let prefix = format!(
-        "{}.",
-        file.file_stem().unwrap_or_default().to_string_lossy()
-    );
-    let suffix = match file.extension() {
-        Some(extension) => format!(".{}", extension.to_string_lossy()),
-        None => String::new(),
-    };
-    let mut files = Vec::new();
-    for entry in fs::read_dir(file.parent().unwrap_or(file))? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let date = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(&prefix)?.strip_suffix(&suffix));
-        if let Some(date) = date.filter(|date| is_file_date(date)) {
-            files.push((date.to_owned(), entry.path()));
-        }
-    }
-    files.sort();
-    let surplus = files.len().saturating_sub(settings.keep);
-    // A file that another program holds open must not keep the others from being deleted.
-    let results = files[..surplus]
-        .iter()
-        .map(|(_, path)| fs::remove_file(path));
-    results.fold(Ok(()), |first, result| first.and(result))
-}
-
-/// `2026-12-17` or `2026-12-17-14`.
-fn is_file_date(text: &str) -> bool {
-    matches!(text.len(), 10 | 13)
-        && text.bytes().enumerate().all(|(i, byte)| match i {
-            4 | 7 | 10 => byte == b'-',
-            _ => byte.is_ascii_digit(),
-        })
 }
 
 /// The fields that `applog!` puts in its event.
@@ -351,33 +265,5 @@ impl Visit for LibFields {
 
     fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
         self.record_str(field, &text(format_args!("{value:?}")));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn old_files_are_deleted_when_the_date_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let settings = Settings {
-            file: dir.path().join("app.log"),
-            keep: 2,
-            ..Settings::default()
-        };
-        let count = || fs::read_dir(dir.path()).unwrap().count();
-        let mut file = None;
-        append(&mut file, &settings, b"1\n").unwrap();
-        for day in 1..=3 {
-            fs::write(dir.path().join(format!("app.2020-01-0{day}.log")), "").unwrap();
-        }
-        append(&mut file, &settings, b"2\n").unwrap();
-        assert_eq!(count(), 4);
-
-        file.as_mut().unwrap().pruned_at = "2020-01-03".into();
-        append(&mut file, &settings, b"3\n").unwrap();
-        assert_eq!(count(), 2);
-        assert!(dir.path().join("app.2020-01-03.log").exists());
     }
 }

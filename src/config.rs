@@ -53,7 +53,8 @@ impl Default for Settings {
 
 impl Settings {
     /// Takes over every valid line of `text` and returns the problems found.
-    fn apply(&mut self, text: &str) -> Vec<String> {
+    /// An invalid level falls back to the one in `previous`.
+    fn apply(&mut self, text: &str, previous: &Settings) -> Vec<String> {
         let mut problems = Vec::new();
         for line in text.trim_start_matches('\u{feff}').lines() {
             let line = line.trim();
@@ -87,6 +88,11 @@ impl Settings {
                 }
             };
             if !valid {
+                match key {
+                    "level" => self.level = previous.level,
+                    "lib_level" => self.lib_level = previous.lib_level,
+                    _ => {}
+                }
                 problems.push(format!("invalid {key} in applog.conf: {value:?}"));
             }
         }
@@ -127,15 +133,24 @@ fn read(path: &Path) -> Seen {
     }
 }
 
-fn apply_seen(seen: &Seen, settings: &mut Settings) -> Vec<String> {
-    match seen {
-        Ok(None) => Vec::new(),
+/// The settings in `seen` and the problems found. A key that is missing from the file has its
+/// default, but without a usable file everything stays as in `previous`.
+fn settings_from(seen: &Seen, previous: Settings) -> (Settings, Vec<String>) {
+    let problem = match seen {
+        Ok(None) => return (previous, Vec::new()),
         Ok(Some(bytes)) => match std::str::from_utf8(bytes) {
-            Ok(text) => settings.apply(text),
-            Err(_) => vec!["applog.conf is not UTF-8 text".into()],
+            // An editor can empty the file for a moment while it saves.
+            Ok(text) if text.trim().is_empty() => return (previous, Vec::new()),
+            Ok(text) => {
+                let mut settings = Settings::default();
+                let problems = settings.apply(text, &previous);
+                return (settings, problems);
+            }
+            Err(_) => "applog.conf is not UTF-8 text".into(),
         },
-        Err(kind) => vec![format!("cannot read applog.conf: {kind}")],
-    }
+        Err(kind) => format!("cannot read applog.conf: {kind}"),
+    };
+    (previous, vec![problem])
 }
 
 /// Holds the current levels and re-reads them from `applog.conf`.
@@ -150,8 +165,7 @@ pub(crate) struct Watcher {
 impl Watcher {
     pub fn new(path: PathBuf) -> (Watcher, Settings, Vec<String>) {
         let seen = read(&path);
-        let mut settings = Settings::default();
-        let warnings = apply_seen(&seen, &mut settings);
+        let (settings, warnings) = settings_from(&seen, Settings::default());
         let watcher = Watcher {
             path,
             level: AtomicU8::new(to_index(settings.level)),
@@ -181,18 +195,23 @@ impl Watcher {
         if seen == *last {
             return Vec::new();
         }
-        let mut settings = Settings {
+        let previous = Settings {
             level: current(&self.level),
             lib_level: current(&self.lib_level),
             ..Settings::default()
         };
-        let problems = apply_seen(&seen, &mut settings);
+        let (settings, problems) = settings_from(&seen, previous);
         self.level
             .store(to_index(settings.level), Ordering::Relaxed);
         self.lib_level
             .store(to_index(settings.lib_level), Ordering::Relaxed);
         *last = seen;
         problems
+    }
+
+    /// The most detailed level that is wanted from the app or a library.
+    pub fn max_level(&self) -> LevelFilter {
+        current(&self.level).max(current(&self.lib_level))
     }
 
     pub fn allows(&self, is_app: bool, level: &Level) -> bool {
@@ -302,5 +321,18 @@ mod tests {
         assert_eq!(w.poll(secs(4)).len(), 1);
         assert!(w.poll(secs(5)).is_empty());
         assert!(w.allows(true, &Level::DEBUG));
+    }
+
+    #[test]
+    fn removed_key_goes_back_to_the_default() {
+        let (_dir, path, w, _, _) = start(Some("level=debug\nlib_level=trace"));
+        // An empty file is one that is being saved.
+        fs::write(&path, "").unwrap();
+        w.poll(secs(1));
+        assert!(w.allows(true, &Level::DEBUG) && w.allows(false, &Level::TRACE));
+        fs::write(&path, "# level=debug\nlib_level=loud").unwrap();
+        assert_eq!(w.poll(secs(2)).len(), 1);
+        assert!(w.allows(true, &Level::INFO) && !w.allows(true, &Level::DEBUG));
+        assert!(w.allows(false, &Level::TRACE));
     }
 }

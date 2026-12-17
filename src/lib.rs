@@ -2,6 +2,7 @@
 
 mod check;
 mod config;
+mod file;
 mod format;
 mod layer;
 

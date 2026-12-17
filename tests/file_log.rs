@@ -224,7 +224,7 @@ fn rotated_name_and_keep() {
     };
     let names = file_names(&run);
     assert_eq!(names.len(), 3);
-    let today = chrono::Utc::now().format("%Y-%m-%d");
+    let today = chrono::Local::now().format("%Y-%m-%d");
     assert!(names.contains(&format!("app.{today}.log")));
 }
 
@@ -235,7 +235,7 @@ fn hourly_name() {
     }) else {
         return;
     };
-    let hour = chrono::Utc::now().format("%Y-%m-%d-%H");
+    let hour = chrono::Local::now().format("%Y-%m-%d-%H");
     assert_eq!(file_names(&run), [format!("app.{hour}.log")]);
 }
 
@@ -245,20 +245,25 @@ fn unwritable_file_goes_to_stderr_then_recovers() {
     let Some(run) = run(name, None, || {
         fs::write("logs", "a file, not a directory").unwrap();
         applog!(info, "T-1", "x");
+        applog!(info, "T-2", "x");
         fs::remove_file("logs").unwrap();
-        applog!(info, "T-2", "y");
+        wait_for_reload();
+        applog!(info, "T-3", "y");
     }) else {
         return;
     };
     assert!(run.stderr.contains(r#"id=T-1, "x""#));
-    assert_eq!(run.ids(), ["T-2"]);
+    assert!(run.stderr.contains(r#"id=T-2, "x""#));
+    // Not one attempt to open the file per line.
+    assert_eq!(run.stderr.matches("cannot write").count(), 1);
+    assert_eq!(run.ids(), ["T-3"]);
 }
 
 #[test]
 fn restart_keeps_the_lines_of_today() {
     let name = "restart_keeps_the_lines_of_today";
     let Some(run) = run(name, Some("keep=1"), || {
-        let today = chrono::Utc::now().format("%Y-%m-%d");
+        let today = chrono::Local::now().format("%Y-%m-%d");
         fs::create_dir("logs").unwrap();
         fs::write("logs/app.2020-01-01.log", "").unwrap();
         fs::write(format!("logs/app.{today}.log"), "before restart\n").unwrap();
@@ -289,7 +294,7 @@ fn only_own_log_files_are_deleted() {
     }) else {
         return;
     };
-    let today = chrono::Utc::now().format("%Y-%m-%d");
+    let today = chrono::Local::now().format("%Y-%m-%d");
     assert_eq!(
         file_names(&run),
         [
@@ -299,4 +304,37 @@ fn only_own_log_files_are_deleted() {
             "app.toml"
         ]
     );
+}
+
+#[test]
+fn switching_from_hourly_keeps_the_current_file() {
+    let name = "switching_from_hourly_keeps_the_current_file";
+    let Some(run) = run(name, Some("keep=3"), || {
+        let today = chrono::Local::now().format("%Y-%m-%d");
+        fs::create_dir("logs").unwrap();
+        for hour in 0..5 {
+            fs::write(format!("logs/app.{today}-0{hour}.log"), "").unwrap();
+        }
+        applog!(info, "T-1", "x");
+    }) else {
+        return;
+    };
+    assert_eq!(run.ids(), ["T-1"]);
+    assert_eq!(run.files().len(), 3);
+}
+
+#[test]
+fn half_written_line_does_not_swallow_the_next() {
+    let name = "half_written_line_does_not_swallow_the_next";
+    let Some(run) = run(name, None, || {
+        let today = chrono::Local::now().format("%Y-%m-%d");
+        fs::create_dir("logs").unwrap();
+        fs::write(format!("logs/app.{today}.log"), "ts=2026-12").unwrap();
+        applog!(info, "T-1", "x");
+    }) else {
+        return;
+    };
+    let lines = run.lines();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], "ts=2026-12");
 }

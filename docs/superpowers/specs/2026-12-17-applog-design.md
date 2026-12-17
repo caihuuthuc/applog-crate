@@ -35,7 +35,7 @@ Một crate Rust dùng chung cho nhiều dự án. Mỗi lần gọi `applog!` g
 
 | Hướng | Được | Mất |
 |---|---|---|
-| **A. Trên `tracing` + `tracing-appender` (đã chọn)** | Hợp với hệ sinh thái tokio; gom được log của thư viện dùng `tracing`; có sẵn rotation | Rotation chỉ theo thời gian; phải tự viết phần đổi level bằng file |
+| **A. Trên `tracing` (đã chọn)** | Hợp với hệ sinh thái tokio; gom được log của thư viện dùng `tracing` | Phải tự viết phần đổi level bằng file và rotation theo thời gian |
 | B. Trên `flexi_logger` | Có sẵn rotation theo dung lượng và thời gian, đổi level bằng file | Không nhận trực tiếp log của `tracing` |
 | C. Crate độc lập, tự ghi file | Ít dependency, có `fatal` | Phải tự viết rotation |
 
@@ -117,7 +117,7 @@ keep=14
 - `level` và `lib_level` đổi được khi app đang chạy. `file`, `rotation`, `keep` cần restart.
 - Khi có log mới, kể cả log bị tắt, nếu đã qua 1 giây từ lần kiểm tra trước thì đọc lại `applog.conf` trước khi xét level. Không có thread nền.
 - File được tạo sau khi app chạy cũng được nhận.
-- Chỉ giá trị hợp lệ mới đổi được level. File bị xoá, đang lưu dở, hoặc giá trị sai thì giữ level hiện tại. Lúc khởi động, giá trị sai thì dùng mặc định.
+- Key bị xoá khỏi file thì về mặc định. File bị xoá, file rỗng, hoặc giá trị sai thì giữ level hiện tại. Lúc khởi động, giá trị sai thì dùng mặc định.
 - Giá trị sai, key lạ, hoặc file không đọc được thì báo ra stderr, một lần cho mỗi nội dung hoặc lỗi mới.
 
 ## Khởi tạo
@@ -129,16 +129,16 @@ keep=14
 
 ## Ghi file và rotation
 
-- Dùng `tracing-appender`. `file=logs/app.log` tạo ra `logs/app.2026-12-17.log`; `hourly` tạo ra `logs/app.2026-12-17-14.log`, giờ theo UTC. Thư mục cha được tự tạo.
-- Sang ngày hoặc giờ mới thì ghi sang file mới. File cũ nhất bị xoá lúc khởi tạo và lúc sang file mới, để còn tối đa `keep` file.
-- `applog` tự xoá file cũ, chỉ tính file có tên đúng mẫu `app.<ngày>.log`. Không dùng `max_log_files` của `tracing-appender`: khi restart trong ngày nó xoá thừa một file, có thể là chính file hôm nay, và xoá cả file chỉ có tên gần giống.
-- Không tạo được file mới lúc rotation thì tiếp tục ghi vào file cũ đến kỳ sau, và có báo ra stderr.
-- **`tracing-appender` tính ngày theo UTC.** Ở Việt Nam, `daily` sang file mới lúc 07:00 sáng. `ts` trong dòng log vẫn là giờ địa phương.
+- `file=logs/app.log` tạo ra `logs/app.2026-12-17.log`; `hourly` tạo ra `logs/app.2026-12-17-14.log`. Thư mục cha được tự tạo.
+- Ngày giờ trong tên file theo giờ địa phương, cùng thời điểm với `ts` của dòng log.
+- `applog` tự mở file và tự xoá file cũ. Không dùng `tracing-appender`: nó chỉ tính giờ UTC, xoá thừa một file khi restart trong ngày, xoá cả file có tên gần giống, và có thể panic khi stderr đã đóng.
+- Lúc mở file, file cũ nhất bị xoá để còn tối đa `keep` file. Chỉ tính file có tên đúng mẫu `app.<ngày>.log`, và không bao giờ xoá file đang ghi.
+- File kết thúc bằng một dòng dở thì thêm xuống dòng trước khi ghi tiếp.
 - Rotation không giới hạn dung lượng: một ngày ghi nhiều thì file của ngày đó vẫn lớn.
 - Dòng log được ghép xong trước, rồi ghi một lần dưới khoá. Nhiều thread không trộn dòng của nhau.
 - Ghi đồng bộ, không có buffer trong app: dòng đã ghi không mất khi app crash. Mất điện thì không đảm bảo. Đổi lại, thread của tokio phải chờ lần ghi đó.
 - Tham số được chuyển thành chuỗi trước khi gửi vào `tracing` và trước khi lấy khoá, nên `Display` hoặc `Serialize` có gọi `applog!` cũng không treo, không mất dòng.
-- Không mở hoặc không ghi được file thì in dòng log ra stderr, và thử lại ở lần ghi sau **(đề xuất)**. App vẫn chạy tiếp.
+- Không mở hoặc không ghi được file thì in dòng log ra stderr, và thử mở lại sau 1 giây **(đề xuất)**. App vẫn chạy tiếp.
 
 ## Kiểm tra id trùng
 
@@ -159,7 +159,7 @@ fn log_ids_are_unique() {
 ## Vị trí và dependency
 
 - Nằm ở thư mục gốc của repo `D:\GitHub\applog-crate` (remote `https://github.com/caihuuthuc/applog-crate.git`). Tên package là `applog`, edition 2024, `publish = false`.
-- Dependency: `tracing`, `tracing-subscriber`, `tracing-appender`, `serde`, `serde_json`, `chrono`. Project dùng `applog` không phải tự thêm `tracing`. Phần quét source tự viết, không thêm dependency.
+- Dependency: `tracing`, `tracing-subscriber`, `serde`, `serde_json`, `chrono`. Project dùng `applog` không phải tự thêm `tracing`. Phần quét source tự viết, không thêm dependency.
 - Project khác dùng `applog = { git = "https://github.com/caihuuthuc/applog-crate.git" }`, hoặc `path` trỏ tới thư mục trên.
 
 ## Tài liệu cho AI agent

@@ -98,3 +98,31 @@ fn thread_outside_a_thread_local_layer_warns() {
     assert_eq!(run.ids(), ["T-1"]);
     assert_eq!(run.stderr.matches("add applog::layer()").count(), 1);
 }
+
+#[test]
+fn foreign_event_with_the_applog_target_keeps_its_content() {
+    let name = "foreign_event_with_the_applog_target_keeps_its_content";
+    let Some(run) = run(name, None, || {
+        applog::init();
+        tracing::warn!(target: "applog", user = 5, "login failed");
+    }) else {
+        return;
+    };
+    let lines = run.lines();
+    assert!(lines[0].ends_with(r#", WARN, target=applog, "login failed", {"user":5}"#));
+}
+
+#[test]
+fn unwanted_levels_are_rejected_by_tracing_itself() {
+    use tracing::level_filters::LevelFilter;
+    let name = "unwanted_levels_are_rejected_by_tracing_itself";
+    let conf = Some("level=info\nlib_level=warn");
+    run(name, conf, || {
+        applog::init();
+        assert_eq!(LevelFilter::current(), LevelFilter::INFO);
+        std::fs::write("applog.conf", "level=info\nlib_level=debug").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        applog!(trace, "T-1", "x");
+        assert_eq!(LevelFilter::current(), LevelFilter::DEBUG);
+    });
+}
