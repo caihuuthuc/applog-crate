@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 /// Panics when two `applog!` calls in the `.rs` files under `dir` have the same id.
 ///
-/// Skips hidden directories, links, and build directories (those with a `CACHEDIR.TAG`).
+/// Skips hidden directories, links, and build directories: those with a `CACHEDIR.TAG`, and
+/// `target` next to a `Cargo.toml`.
 /// Does not see an id passed through another macro.
 ///
 /// ```no_run
@@ -47,7 +48,10 @@ fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
             .file_type()
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
         if kind.is_dir() {
-            if !name.starts_with('.') && !path.join("CACHEDIR.TAG").exists() {
+            // Cargo does not write the tag into a `target` that existed before the build.
+            let is_build = path.join("CACHEDIR.TAG").exists()
+                || name == "target" && dir.join("Cargo.toml").exists();
+            if !name.starts_with('.') && !is_build {
                 collect_files(&path, files);
             }
         } else if kind.is_file() && name.ends_with(".rs") {
@@ -196,8 +200,10 @@ lines"; applog!(info, "A-4", "x");
         let dir = tempfile::tempdir().unwrap();
         for name in [
             "a.rs",
-            "target/CACHEDIR.TAG",
+            "Cargo.toml",
             "target/c.rs",
+            "build/CACHEDIR.TAG",
+            "build/c.rs",
             ".git/d.rs",
             "e.txt",
         ] {

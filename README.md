@@ -10,7 +10,7 @@ applog = { git = "https://github.com/caihuuthuc/applog-crate.git" }
 # or: applog = { path = "D:/GitHub/applog-crate" }
 ```
 
-Your app does not need to add `tracing` or `tracing-subscriber`, and needs no setup code.
+Your app does not need to add `tracing` or `tracing-subscriber`, and needs no setup code. Needs Rust 1.85 or newer.
 
 ## Usage
 
@@ -77,7 +77,7 @@ ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed
 - The date and hour in the file name are in local time, like `ts`. `daily` starts a new file at midnight.
 - The size of a file is not limited.
 - When there are more than `keep` log files, the oldest are deleted. Only files named exactly like `app.<date>.log` count.
-- applog opens the log file again every second while it writes. If the file is deleted or replaced while the app runs, only the lines of that second are lost.
+- applog opens the log file again every second while it writes. If the file is deleted or replaced while the app runs, only the lines of that second are lost. If it is still there but cannot be opened again, applog goes on with the open file and warns once on stderr.
 - When a file cannot be written, lines go to stderr. applog tries the file again after 1 second.
 - Give every app its own `file`. Two apps that write the same file share its `keep` limit.
 
@@ -119,7 +119,7 @@ fn log_ids_are_unique() {
 }
 ```
 
-For a project with several crates, pass their common root directory. Ids passed through another macro that wraps `applog!` are not checked, and links to other directories are not followed. Hidden directories and build directories (those with a `CACHEDIR.TAG`, such as `target`) are skipped.
+For a project with several crates, pass their common root directory. Ids passed through another macro that wraps `applog!` are not checked, and links to other directories are not followed. Hidden directories and build directories (`target` next to a `Cargo.toml`, and those with a `CACHEDIR.TAG`) are skipped.
 
 ## For AI agents
 

@@ -18,9 +18,12 @@ pub(crate) struct LogFile {
 
 struct OpenFile {
     file: File,
+    path: PathBuf,
     /// The date in the file name.
     date: String,
+    /// The last time it was opened, or could not be opened again.
     opened_at: Instant,
+    reopen_failed: bool,
 }
 
 impl LogFile {
@@ -51,13 +54,32 @@ impl LogFile {
     }
 
     fn append(&mut self, settings: &Settings, date: &str, line: &[u8]) -> io::Result<()> {
-        let same_date = self.open.as_ref().is_some_and(|open| open.date == date);
-        let recent = |open: &OpenFile| open.opened_at.elapsed() < REOPEN;
-        if !same_date || !self.open.as_ref().is_some_and(recent) {
-            self.open = Some(open(settings, date)?);
-        }
-        if !same_date && let Err(error) = prune(settings, date) {
-            warn(&format!("cannot delete old log files: {error}"));
+        match &mut self.open {
+            Some(current) if current.date == date => {
+                if current.opened_at.elapsed() >= REOPEN {
+                    match open(settings, date) {
+                        Ok(new) => *current = new,
+                        // For example after the app gave up the rights to open it.
+                        Err(error) if current.path.exists() => {
+                            current.opened_at = Instant::now();
+                            if !current.reopen_failed {
+                                let path = current.path.display();
+                                warn(&format!(
+                                    "cannot open {path} again, still writing to the open file: {error}"
+                                ));
+                            }
+                            current.reopen_failed = true;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            _ => {
+                self.open = Some(open(settings, date)?);
+                if let Err(error) = prune(settings, date) {
+                    warn(&format!("cannot delete old log files: {error}"));
+                }
+            }
         }
         match &mut self.open {
             Some(open) => open.file.write_all(line),
@@ -88,7 +110,7 @@ fn open(settings: &Settings, date: &str) -> io::Result<OpenFile> {
         .read(true)
         .append(true)
         .create(true)
-        .open(path)?;
+        .open(&path)?;
     // After a crash or a full disk the last line can lack its end.
     if file.seek(SeekFrom::End(0))? > 0 {
         let mut last = [0];
@@ -100,8 +122,10 @@ fn open(settings: &Settings, date: &str) -> io::Result<OpenFile> {
     }
     Ok(OpenFile {
         file,
+        path,
         date: date.to_owned(),
         opened_at: Instant::now(),
+        reopen_failed: false,
     })
 }
 
@@ -181,6 +205,42 @@ mod tests {
             names(dir.path()),
             ["app.2026-01-01.log", "app.2026-01-03.log"]
         );
+    }
+
+    /// Makes the next `append` open the file again.
+    fn let_a_second_pass(log: &mut LogFile) {
+        log.open.as_mut().unwrap().opened_at -= REOPEN;
+    }
+
+    #[test]
+    fn keeps_the_open_file_when_it_cannot_be_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = settings(dir.path(), 2);
+        let mut log = LogFile::default();
+        log.append(&settings, "2026-01-01", b"x\n").unwrap();
+        let path = dir.path().join("app.2026-01-01.log");
+        let writable = fs::metadata(&path).unwrap().permissions();
+        let mut readonly = writable.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&path, readonly).unwrap();
+        let_a_second_pass(&mut log);
+        let result = log.append(&settings, "2026-01-01", b"y\n");
+        fs::set_permissions(&path, writable).unwrap();
+        result.unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "x\ny\n");
+    }
+
+    #[test]
+    fn a_deleted_file_that_cannot_be_created_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        let settings = settings(&logs, 2);
+        let mut log = LogFile::default();
+        log.append(&settings, "2026-01-01", b"x\n").unwrap();
+        fs::remove_dir_all(&logs).unwrap();
+        fs::write(&logs, "a file, not a directory").unwrap();
+        let_a_second_pass(&mut log);
+        assert!(log.append(&settings, "2026-01-01", b"y\n").is_err());
     }
 
     #[test]
