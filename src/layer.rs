@@ -25,13 +25,19 @@ pub fn init() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
         let subscriber = tracing_subscriber::registry().with(layer());
-        // An error means that the app has its own. `enabled` checks whether it has the layer.
-        let _ = tracing::subscriber::set_global_default(subscriber);
+        // An error means that the app has its own.
+        if tracing::subscriber::set_global_default(subscriber).is_err() {
+            warn_if_no_layer();
+        }
     });
 }
 
-fn warn_no_layer() {
+/// Warns once when the subscriber of this thread does not have the layer.
+fn warn_if_no_layer() {
     static WARNED: Once = Once::new();
+    if tracing::dispatcher::get_default(|dispatch| dispatch.is::<FileLayer>()) {
+        return;
+    }
     WARNED.call_once(|| {
         warn(
             "log is not written to file: add applog::layer() to your tracing subscriber \
@@ -109,9 +115,7 @@ pub fn enabled(level: &Level) -> bool {
         return false;
     }
     // This thread may use another subscriber than the one that has the layer.
-    if !tracing::dispatcher::get_default(|dispatch| dispatch.is::<FileLayer>()) {
-        warn_no_layer();
-    }
+    warn_if_no_layer();
     true
 }
 

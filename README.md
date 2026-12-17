@@ -133,5 +133,6 @@ Paste this into the `AGENTS.md` or `CLAUDE.md` of the project that uses the crat
 - Every call site has a unique `id`. Search the source for the id of a log line to find the code that wrote it.
 - A line with `target` instead of `id` comes from a library.
 - For more detail, set `level=debug` in `applog.conf`. It applies after about 1 second, without a restart.
-- To add a log line: `applog!(level, "AREA-0001", "message", P1(value), P2("key", value))`, with a new id that is not in the source yet. `cargo test` reports duplicate ids.
+- To add a log line: `applog!(level, "AREA-0001", "message", P1(value), P2("key", value))`, with a new id that is not in the source yet.
+- A test that calls `applog::assert_unique_ids("src")` reports duplicate ids. Add it if it is missing.
 ```

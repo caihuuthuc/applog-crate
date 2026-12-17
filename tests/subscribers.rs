@@ -147,3 +147,15 @@ fn thread_local_layer_survives_a_level_change() {
     };
     assert_eq!(run.lines().len(), 8);
 }
+
+#[test]
+fn init_warns_about_a_foreign_subscriber() {
+    let name = "init_warns_about_a_foreign_subscriber";
+    let Some(run) = run(name, None, || {
+        tracing::subscriber::set_global_default(tracing_subscriber::registry()).unwrap();
+        applog::init();
+    }) else {
+        return;
+    };
+    assert_eq!(run.stderr.matches("add applog::layer()").count(), 1);
+}
