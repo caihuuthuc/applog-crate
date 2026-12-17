@@ -1,6 +1,6 @@
 # applog
 
-File logging with one line per call. Every call site has a fixed id, so a log line leads straight back to the code that wrote it.
+File logging with one line per call. Every call site has a fixed tag and id, so a log line leads straight back to the code that wrote it.
 
 ## Install
 
@@ -17,14 +17,16 @@ Your app does not need to add `tracing` or `tracing-subscriber`, and needs no se
 ```rust
 use applog::applog;
 
-applog!(info, "APP-0001", "started");
-applog!(error, "PAY-0012", "charge failed",
+applog!(info, APP, 1, "started");
+applog!(error, PAY, 12, "charge failed",
     P1("retry later"), P1(3),
     P2("order_id", 981), P2("items", vec!["A1", "B2"]));
 ```
 
 - **Level:** `trace`, `debug`, `info`, `warn`, `error`.
-- **Id:** a string literal with only ASCII letters, digits, `-`, `_` and `.`. Recommended form: `AREA-0001`.
+- **Tag:** the area of the code, without quotes: a capital letter, then capital letters, digits and `_`. For example `PAY` or `DB_2`.
+- **Id:** a number greater than 0, written with digits only, such as `12` or `0012`. It is written to the log as in the code.
+- The pair of tag and id is unique per call site. `PAY, 12` and `APP, 12` can both exist.
 - **`P1(value)`:** writes one value. Needs `Display`.
 - **`P2(key, value)`:** writes `{"key":value}`. The value needs `serde::Serialize`. JSON has no NaN or infinity, so they become `null`; use `P1` to see them.
 - Use any number of `P1` and `P2` in any order. No import needed.
@@ -59,13 +61,13 @@ keep=14
 ## Line format
 
 ```text
-ts=2026-12-17T14:03:22.123+07:00, ERROR, id=PAY-0012, "charge failed", "retry later", 3, {"order_id":981}, {"items":["A1","B2"]}
+ts=2026-12-17T14:03:22.123+07:00, ERROR, tag=PAY, id=12, "charge failed", "retry later", 3, {"order_id":981}, {"items":["A1","B2"]}
 ```
 
-- Order: local time, level, id, message, then `P1` and `P2` in the order of the call.
+- Order: local time, level, tag, id, message, then `P1` and `P2` in the order of the call.
 - Everything after `id=..., `, wrapped in `[` and `]`, is a valid JSON array.
 - A `P1` that is a number or `true`/`false` has no quotes. `P1("3")` and `P1(3)` look the same; use `P2` when the type matters.
-- Logs of libraries that use `tracing` have a `target` instead of an `id`:
+- Logs of libraries that use `tracing` have a `target` instead of a `tag` and an `id`:
 
 ```text
 ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed", {"retries":3}
@@ -108,7 +110,7 @@ tracing::subscriber::set_global_default(subscriber).unwrap();
 
 If the app builds `tracing` with a `max_level_*` or `release_max_level_*` feature, lines above that level are not in the program at all. `applog.conf` cannot turn them on, and applog warns about it on stderr.
 
-## Checking for duplicate ids
+## Checking for duplicate tags and ids
 
 Add this to the project that uses the crate, then run `cargo test`:
 
@@ -119,7 +121,7 @@ fn log_ids_are_unique() {
 }
 ```
 
-For a project with several crates, pass their common root directory. Ids passed through another macro that wraps `applog!` are not checked, and links to other directories are not followed. Hidden directories and build directories (`target` next to a `Cargo.toml`, and those with a `CACHEDIR.TAG`) are skipped.
+Leading zeros do not count: `PAY, 5` and `PAY, 005` are reported as the same. For a project with several crates, pass their common root directory. Tags and ids passed through another macro that wraps `applog!` are not checked, and links to other directories are not followed. Hidden directories and build directories (`target` next to a `Cargo.toml`, and those with a `CACHEDIR.TAG`) are skipped.
 
 ## For AI agents
 
@@ -129,11 +131,11 @@ Paste this into the `AGENTS.md` or `CLAUDE.md` of the project that uses the crat
 ## Logs
 - This section applies only if `Cargo.toml` depends on the `applog` crate.
 - Log file: `logs/app.<date>.log`, one event per line:
-  `ts=<local time>, LEVEL, id=<id>, "message", <P1 or {"key":value}>, ...`
-- Everything after `id=<id>, `, wrapped in `[ ]`, is a JSON array.
-- Every call site has a unique `id`. Search the source for the id of a log line to find the code that wrote it.
-- A line with `target` instead of `id` comes from a library.
+  `ts=<local time>, LEVEL, tag=<tag>, id=<number>, "message", <P1 or {"key":value}>, ...`
+- Everything after `id=<number>, `, wrapped in `[ ]`, is a JSON array.
+- Every call site has a unique pair of tag and number. To find the code that wrote `tag=PAY, id=12`, search the source for `PAY, 12`.
+- A line with `target` instead of `tag` and `id` comes from a library.
 - For more detail, set `level=debug` in `applog.conf`. It applies after about 1 second, without a restart.
-- To add a log line: `applog!(level, "AREA-0001", "message", P1(value), P2("key", value))`, with a new id that is not in the source yet.
-- A test that calls `applog::assert_unique_ids("src")` reports duplicate ids. Add it if it is missing.
+- To add a log line: `applog!(level, AREA, 1, "message", P1(value), P2("key", value))`. The tag is capital letters, digits and `_`; the number is digits only, greater than 0, and not used yet with that tag.
+- A test that calls `applog::assert_unique_ids("src")` reports a tag and number used twice. Add it if it is missing.
 ```

@@ -6,7 +6,7 @@ Mục đánh dấu **(đề xuất)** là chi tiết người viết tự chọn
 
 ## Mục đích
 
-Một crate Rust dùng chung cho nhiều dự án. Mỗi lần gọi `applog!` ghi một dòng vào file. Mỗi chỗ gọi có một log id cố định, nên người hoặc AI agent đọc log có thể tìm id đó trong source và ra đúng chỗ gọi.
+Một crate Rust dùng chung cho nhiều dự án. Mỗi lần gọi `applog!` ghi một dòng vào file. Mỗi chỗ gọi có một cặp tag và id cố định, nên người hoặc AI agent đọc log có thể tìm cặp đó trong source và ra đúng chỗ gọi.
 
 ## Mục tiêu
 
@@ -15,7 +15,7 @@ Một crate Rust dùng chung cho nhiều dự án. Mỗi lần gọi `applog!` g
 - Tự sang file log mới theo thời gian và xoá file cũ.
 - Gọi được trong code sync và trong `async fn` của tokio, không cần `.await`.
 - Mỗi lần gọi luôn là đúng một dòng, dễ lọc và dễ parse.
-- Phát hiện id trùng bằng `cargo test`.
+- Phát hiện cặp tag và id trùng bằng `cargo test`.
 
 ## Không làm trong bản này
 
@@ -46,14 +46,15 @@ Người dùng chọn A. `fatal` không còn cần, nên `tracing` đáp ứng �
 ```rust
 use applog::applog;
 
-applog!(info, "APP-0001", "started");
-applog!(error, "PAY-0012", "charge failed",
+applog!(info, APP, 1, "started");
+applog!(error, PAY, 12, "charge failed",
     P1("retry later"), P1(3),
     P2("order_id", 981), P2("items", vec!["A1", "B2"]));
 ```
 
 - `level`: `trace`, `debug`, `info`, `warn`, `error`. Level khác, kể cả `off`, là lỗi biên dịch.
-- `id`: bắt buộc là chuỗi literal, để tìm được trong source. Chỉ gồm chữ cái ASCII, chữ số, `-`, `_`, `.` và không rỗng, vì id được ghi không có dấu nháy; sai thì là lỗi biên dịch **(đề xuất)**. Khuyến nghị dạng `KHUVUC-0001`.
+- `tag`: khu vực trong code, viết không có ngoặc kép. Bắt đầu bằng chữ in hoa ASCII, sau đó chỉ gồm chữ in hoa, chữ số và `_`. Sai thì là lỗi biên dịch. Xem `2026-12-17-log-tag-design.md`.
+- `id`: số lớn hơn 0, chỉ gồm chữ số, ghi vào log đúng như viết trong code. Sai thì là lỗi biên dịch. Cặp tag và id là duy nhất cho mỗi chỗ gọi.
 - `msg`: giá trị có `Display`, nên dùng được cả `format!(...)`.
 - `P1(value)`: giá trị có `Display`.
 - `P2(key, value)`: `key` có `Display`, `value` có `serde::Serialize`.
@@ -63,10 +64,10 @@ applog!(error, "PAY-0012", "charge failed",
 ## Dòng log
 
 ```text
-ts=2026-12-17T14:03:22.123+07:00, ERROR, id=PAY-0012, "charge failed", "retry later", 3, {"order_id":981}, {"items":["A1","B2"]}
+ts=2026-12-17T14:03:22.123+07:00, ERROR, tag=PAY, id=12, "charge failed", "retry later", 3, {"order_id":981}, {"items":["A1","B2"]}
 ```
 
-- Các phần cách nhau bằng `, `. Thứ tự cố định: `ts`, level viết hoa, `id`, `msg`, rồi `P1`/`P2` theo đúng thứ tự gọi.
+- Các phần cách nhau bằng `, `. Thứ tự cố định: `ts`, level viết hoa, `tag`, `id`, `msg`, rồi `P1`/`P2` theo đúng thứ tự gọi.
 - `ts`: giờ địa phương của máy, đến ms, kèm múi giờ. Lấy ngay trước khi ghi, trong lúc giữ khoá ghi.
 - Phần sau `id`, khi bọc trong `[` `]`, luôn là một mảng JSON hợp lệ. Nhờ vậy parse được bằng thư viện JSON có sẵn.
 - Kết thúc bằng `\n`, mã hoá UTF-8. Chữ tiếng Việt giữ nguyên.
@@ -85,7 +86,7 @@ ts=2026-12-17T14:03:22.123+07:00, ERROR, id=PAY-0012, "charge failed", "retry la
 ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed", {"retries":3}
 ```
 
-- `target=` thay cho `id=`, cho biết module đã ghi dòng đó. Khoảng trắng, dấu phẩy và ký tự điều khiển trong `target` đổi thành `_`.
+- `target=` thay cho `tag=` và `id=`, cho biết module đã ghi dòng đó. Khoảng trắng, dấu phẩy và ký tự điều khiển trong `target` đổi thành `_`.
 - Mỗi field còn lại là một object riêng như `P2`. Không có message thì `msg` là `""`.
 
 **Giới hạn:** `P1("3")` và `P1(3)` ghi ra giống nhau, vì `P1` chỉ có dạng chữ. Cần phân biệt kiểu thì dùng `P2`.
@@ -141,7 +142,7 @@ keep=14
 - Tham số được chuyển thành chuỗi trước khi gửi vào `tracing` và trước khi lấy khoá, nên `Display` hoặc `Serialize` có gọi `applog!` cũng không treo, không mất dòng.
 - Không mở hoặc không ghi được file thì in dòng log ra stderr, và thử mở lại sau 1 giây **(đề xuất)**. App vẫn chạy tiếp.
 
-## Kiểm tra id trùng
+## Kiểm tra cặp tag và id trùng
 
 ```rust
 #[test]
@@ -152,10 +153,10 @@ fn log_ids_are_unique() {
 
 - Quét đệ quy các file `.rs`, bỏ qua thư mục build (`target` nằm cạnh `Cargo.toml`, hoặc có file `CACHEDIR.TAG`) và thư mục ẩn.
 - Bỏ qua lời gọi nằm trong comment và chuỗi.
-- Có id trùng thì test fail và liệt kê từng id kèm `file:dòng`.
+- Có cặp tag và id trùng thì test fail và liệt kê từng cặp kèm `file:dòng`. Số 0 ở đầu không tính: `PAY, 5` và `PAY, 005` là trùng.
 - Không đọc được thư mục hoặc file thì test fail.
 - Project nhiều crate thì truyền thư mục gốc chung.
-- Giới hạn: không thấy id truyền qua một macro khác bọc `applog!`.
+- Giới hạn: không thấy tag và id truyền qua một macro khác bọc `applog!`.
 
 ## Vị trí và dependency
 
@@ -165,7 +166,7 @@ fn log_ids_are_unique() {
 
 ## Tài liệu cho AI agent
 
-`README.md` gồm cách gọi, cấu hình, quy tắc của dòng log, và một đoạn ngắn để dán vào `AGENTS.md`/`CLAUDE.md` của project dùng crate: log nằm ở đâu, tìm id trong source thế nào, đặt id mới ra sao.
+`README.md` gồm cách gọi, cấu hình, quy tắc của dòng log, và một đoạn ngắn để dán vào `AGENTS.md`/`CLAUDE.md` của project dùng crate: log nằm ở đâu, tìm cặp tag và id trong source thế nào, đặt id mới ra sao.
 
 ## Điều kiện hoàn thành
 
@@ -177,11 +178,11 @@ Test tự động chứng minh được:
 4. Sửa `applog.conf` từ `info` sang `debug` khi app đang chạy thì `debug` được ghi sau tối đa 1 giây. Level sai và xoá file đều giữ level cũ.
 5. Nhiều thread cùng ghi: đủ số dòng, không dòng nào bị trộn.
 6. Rotation tạo tên file đúng mẫu và `keep` được áp dụng.
-7. Log của thư viện qua `tracing` có `target`, không có `id`, và theo `lib_level`.
+7. Log của thư viện qua `tracing` có `target`, không có `tag` và `id`, và theo `lib_level`.
 8. `applog::layer()` chạy cùng layer khác mà không chặn layer đó; app có subscriber riêng nhưng thiếu layer thì có cảnh báo.
 9. Gọi được từ nhiều task tokio (tokio chỉ là dev-dependency).
 10. Không ghi được file thì app không panic và dòng log ra stderr.
-11. `assert_unique_ids` báo đúng vị trí id trùng, và bỏ qua comment, chuỗi.
+11. `assert_unique_ids` báo đúng vị trí cặp tag và id trùng, và bỏ qua comment, chuỗi.
 
 ## Để người triển khai quyết định
 
