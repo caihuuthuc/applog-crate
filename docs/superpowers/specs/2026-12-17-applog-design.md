@@ -133,7 +133,7 @@ keep=14
 - Ngày giờ trong tên file theo giờ địa phương, cùng thời điểm với `ts` của dòng log.
 - `applog` tự mở file và tự xoá file cũ. Không dùng `tracing-appender`: nó chỉ tính giờ UTC, xoá thừa một file khi restart trong ngày, xoá cả file có tên gần giống, và có thể panic khi stderr đã đóng.
 - Lúc mở file, file cũ nhất bị xoá để còn tối đa `keep` file. Chỉ tính file có tên đúng mẫu `app.<ngày>.log`, và không bao giờ xoá file đang ghi.
-- File đang ghi bị xoá thì được tạo lại sau khoảng 1 giây.
+- Mỗi giây có ghi log, file được mở lại một lần, nên file bị xoá hoặc bị thay chỉ làm mất tối đa khoảng 1 giây log.
 - File kết thúc bằng một dòng dở thì thêm xuống dòng trước khi ghi tiếp.
 - Rotation không giới hạn dung lượng: một ngày ghi nhiều thì file của ngày đó vẫn lớn.
 - Dòng log được ghép xong trước, rồi ghi một lần dưới khoá. Nhiều thread không trộn dòng của nhau.
@@ -150,7 +150,7 @@ fn log_ids_are_unique() {
 }
 ```
 
-- Quét đệ quy các file `.rs`, bỏ qua thư mục `target` và thư mục ẩn.
+- Quét đệ quy các file `.rs`, bỏ qua thư mục build (có file `CACHEDIR.TAG`, như `target`) và thư mục ẩn.
 - Bỏ qua lời gọi nằm trong comment và chuỗi.
 - Có id trùng thì test fail và liệt kê từng id kèm `file:dòng`.
 - Không đọc được thư mục hoặc file thì test fail.

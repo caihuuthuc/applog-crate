@@ -26,7 +26,7 @@ applog!(error, "PAY-0012", "charge failed",
 - **Level:** `trace`, `debug`, `info`, `warn`, `error`.
 - **Id:** a string literal with only ASCII letters, digits, `-`, `_` and `.`. Recommended form: `AREA-0001`.
 - **`P1(value)`:** writes one value. Needs `Display`.
-- **`P2(key, value)`:** writes `{"key":value}`. The value needs `serde::Serialize`.
+- **`P2(key, value)`:** writes `{"key":value}`. The value needs `serde::Serialize`. JSON has no NaN or infinity, so they become `null`; use `P1` to see them.
 - Use any number of `P1` and `P2` in any order. No import needed.
 - When the level is off, the message and the parameters are not evaluated.
 
@@ -51,6 +51,7 @@ keep=14
 ```
 
 - Changes to `level` and `lib_level` apply after about 1 second, without a restart. The other keys need a restart.
+- The file is re-read when the app logs: at any `applog!` call, even one that is turned off, or at a library event that the current levels let through. A library error always counts, also after `off`.
 - A key that you remove goes back to its default. If the file is missing or empty while the app runs, the levels stay as they are.
 - Save the file as UTF-8. Invalid values are ignored and reported on stderr.
 - An app started from a shortcut may run in another directory. Set "Start in" on the shortcut.
@@ -76,7 +77,7 @@ ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed
 - The date and hour in the file name are in local time, like `ts`. `daily` starts a new file at midnight.
 - The size of a file is not limited.
 - When there are more than `keep` log files, the oldest are deleted. Only files named exactly like `app.<date>.log` count.
-- If the current log file is deleted while the app runs, applog creates it again after about 1 second. Lines written before that are lost.
+- applog opens the log file again every second while it writes. If the file is deleted or replaced while the app runs, only the lines of that second are lost.
 - When a file cannot be written, lines go to stderr. applog tries the file again after 1 second.
 - Give every app its own `file`. Two apps that write the same file share its `keep` limit.
 
@@ -118,7 +119,7 @@ fn log_ids_are_unique() {
 }
 ```
 
-For a project with several crates, pass their common root directory. Ids passed through another macro that wraps `applog!` are not checked, and links to other directories are not followed.
+For a project with several crates, pass their common root directory. Ids passed through another macro that wraps `applog!` are not checked, and links to other directories are not followed. Hidden directories and build directories (those with a `CACHEDIR.TAG`, such as `target`) are skipped.
 
 ## For AI agents
 

@@ -6,7 +6,7 @@ use std::time::Instant;
 use serde::Serialize;
 use tracing::field::{Field, Visit};
 use tracing::level_filters::{LevelFilter, STATIC_MAX_LEVEL};
-use tracing::{Event, Level, Metadata, Subscriber};
+use tracing::{Dispatch, Event, Level, Metadata, Subscriber};
 use tracing_subscriber::layer::{Context, Filter, Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 
@@ -55,6 +55,11 @@ where
     S: Subscriber + for<'a> LookupSpan<'a> + 'static,
 {
     state();
+    // With a single subscriber, tracing looks for it on the current thread when it rebuilds its
+    // cache. Inside an event it finds none there, and turns all logs off. So register another,
+    // which wants no logs.
+    static SECOND: OnceLock<Dispatch> = OnceLock::new();
+    SECOND.get_or_init(|| Dispatch::new(tracing_subscriber::registry().with(LevelFilter::OFF)));
     FileLayer {
         file: Mutex::new(LogFile::default()),
     }
@@ -138,7 +143,8 @@ impl<S> Filter<S> for ReloadFilter {
     }
 
     fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(state().watcher.max_level())
+        // Errors always reach `enabled`, or nothing would re-read `applog.conf` after `off`.
+        Some(state().watcher.max_level().max(LevelFilter::ERROR))
     }
 }
 
@@ -224,7 +230,12 @@ impl LibFields {
 
 impl Visit for LibFields {
     fn record_f64(&mut self, field: &Field, value: f64) {
-        self.push(field, value);
+        if value.is_finite() {
+            self.push(field, value);
+        } else {
+            // JSON has no NaN or infinity. serde_json would write null.
+            self.push(field, value.to_string());
+        }
     }
 
     fn record_i64(&mut self, field: &Field, value: i64) {

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 /// Panics when two `applog!` calls in the `.rs` files under `dir` have the same id.
 ///
-/// Skips `target`, hidden directories and links. Does not see an id passed through another macro.
+/// Skips hidden directories, links, and build directories (those with a `CACHEDIR.TAG`).
+/// Does not see an id passed through another macro.
 ///
 /// ```no_run
 /// // In a #[test] of your project:
@@ -46,7 +47,7 @@ fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
             .file_type()
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
         if kind.is_dir() {
-            if name != "target" && !name.starts_with('.') {
+            if !name.starts_with('.') && !path.join("CACHEDIR.TAG").exists() {
                 collect_files(&path, files);
             }
         } else if kind.is_file() && name.ends_with(".rs") {
@@ -193,7 +194,13 @@ lines"; applog!(info, "A-4", "x");
     #[test]
     fn unique_ids_pass() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["a.rs", "target/c.rs", ".git/d.rs", "e.txt"] {
+        for name in [
+            "a.rs",
+            "target/CACHEDIR.TAG",
+            "target/c.rs",
+            ".git/d.rs",
+            "e.txt",
+        ] {
             write(dir.path(), name, CALL);
         }
         write(dir.path(), "sub/b.rs", r#"applog!(info, "A-2", "x");"#);
@@ -212,6 +219,15 @@ lines"; applog!(info, "A-4", "x");
             assert!(msg.contains(part), "{msg}");
         }
         assert!(!msg.contains("A-2"), "{msg}");
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate log ids")]
+    fn a_module_named_target_is_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.rs", CALL);
+        write(dir.path(), "target/mod.rs", CALL);
+        assert_unique_ids(dir.path());
     }
 
     #[test]

@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use crate::config::{Rotation, Settings, warn};
 
-/// How long to wait after an error before opening the file again, and between two checks
-/// that the file still exists.
-const RETRY: Duration = Duration::from_secs(1);
+/// How long to wait before opening the file again, after an error and also without one:
+/// writing to a file that was deleted or replaced gives no error.
+const REOPEN: Duration = Duration::from_secs(1);
 
 /// The current log file. Starts a new one when the date in the file name changes.
 #[derive(Default)]
@@ -18,24 +18,9 @@ pub(crate) struct LogFile {
 
 struct OpenFile {
     file: File,
-    path: PathBuf,
     /// The date in the file name.
     date: String,
-    checked_at: Instant,
-}
-
-impl OpenFile {
-    /// Whether lines still belong in this file. Writing to a deleted file gives no error.
-    fn is_current(&mut self, date: &str) -> bool {
-        if self.date != date {
-            return false;
-        }
-        if self.checked_at.elapsed() < RETRY {
-            return true;
-        }
-        self.checked_at = Instant::now();
-        self.path.exists()
-    }
+    opened_at: Instant,
 }
 
 impl LogFile {
@@ -44,7 +29,7 @@ impl LogFile {
         let now = chrono::Local::now();
         let ts = now.format("%Y-%m-%dT%H:%M:%S%.3f%:z");
         let line = format!("ts={ts}, {rest}\n");
-        if self.failed_at.is_none_or(|at| at.elapsed() >= RETRY) {
+        if self.failed_at.is_none_or(|at| at.elapsed() >= REOPEN) {
             let date = now.format(match settings.rotation {
                 Rotation::Daily => "%Y-%m-%d",
                 Rotation::Hourly => "%Y-%m-%d-%H",
@@ -66,12 +51,13 @@ impl LogFile {
     }
 
     fn append(&mut self, settings: &Settings, date: &str, line: &[u8]) -> io::Result<()> {
-        let is_current = |open: &mut OpenFile| open.is_current(date);
-        if !self.open.as_mut().is_some_and(is_current) {
+        let same_date = self.open.as_ref().is_some_and(|open| open.date == date);
+        let recent = |open: &OpenFile| open.opened_at.elapsed() < REOPEN;
+        if !same_date || !self.open.as_ref().is_some_and(recent) {
             self.open = Some(open(settings, date)?);
-            if let Err(error) = prune(settings, date) {
-                warn(&format!("cannot delete old log files: {error}"));
-            }
+        }
+        if !same_date && let Err(error) = prune(settings, date) {
+            warn(&format!("cannot delete old log files: {error}"));
         }
         match &mut self.open {
             Some(open) => open.file.write_all(line),
@@ -102,7 +88,7 @@ fn open(settings: &Settings, date: &str) -> io::Result<OpenFile> {
         .read(true)
         .append(true)
         .create(true)
-        .open(&path)?;
+        .open(path)?;
     // After a crash or a full disk the last line can lack its end.
     if file.seek(SeekFrom::End(0))? > 0 {
         let mut last = [0];
@@ -114,9 +100,8 @@ fn open(settings: &Settings, date: &str) -> io::Result<OpenFile> {
     }
     Ok(OpenFile {
         file,
-        path,
         date: date.to_owned(),
-        checked_at: Instant::now(),
+        opened_at: Instant::now(),
     })
 }
 

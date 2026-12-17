@@ -352,3 +352,19 @@ fn deleted_file_is_created_again() {
     };
     assert_eq!(run.ids(), ["T-2", "T-3"]);
 }
+
+#[test]
+fn replaced_file_is_noticed() {
+    let Some(run) = run("replaced_file_is_noticed", None, || {
+        applog!(info, "T-1", "x");
+        let today = chrono::Local::now().format("%Y-%m-%d");
+        let path = format!("logs/app.{today}.log");
+        fs::rename(&path, "old.log").unwrap();
+        fs::write(&path, "").unwrap();
+        wait_for_reload();
+        applog!(info, "T-2", "x");
+    }) else {
+        return;
+    };
+    assert_eq!(run.ids(), ["T-2"]);
+}

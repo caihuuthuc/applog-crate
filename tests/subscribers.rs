@@ -16,15 +16,17 @@ fn library_events_use_target_and_lib_level() {
         tracing::warn!(target: "hyper::client", retries = 3, id = 7, "connection closed");
         tracing::error!(target: "db", code = "E 1");
         tracing::error!(target: "a b,c", ok = true, ratio = 0.5, list = ?[1, 2], "n = {}", 1);
+        tracing::error!(target: "nan", ratio = f64::NAN);
     }) else {
         return;
     };
     let lines = run.lines();
-    assert_eq!(lines.len(), 3);
+    assert_eq!(lines.len(), 4);
     for (line, end) in lines.iter().zip([
         r#", WARN, target=hyper::client, "connection closed", {"retries":3}, {"id":7}"#,
         r#", ERROR, target=db, "", {"code":"E 1"}"#,
         r#", ERROR, target=a_b_c, "n = 1", {"ok":true}, {"ratio":0.5}, {"list":"[1, 2]"}"#,
+        r#", ERROR, target=nan, "", {"ratio":"NaN"}"#,
     ]) {
         assert!(line.ends_with(end), "{line}");
     }
@@ -158,4 +160,39 @@ fn init_warns_about_a_foreign_subscriber() {
         return;
     };
     assert_eq!(run.stderr.matches("add applog::layer()").count(), 1);
+}
+
+#[test]
+fn library_logs_come_back_after_off() {
+    let name = "library_logs_come_back_after_off";
+    let Some(run) = run(name, Some("level=off\nlib_level=off"), || {
+        applog::init();
+        tracing::error!(target: "lib", "hidden");
+        std::fs::write("applog.conf", "lib_level=debug").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        tracing::error!(target: "lib", "a");
+        tracing::debug!(target: "lib", "b");
+    }) else {
+        return;
+    };
+    assert_eq!(run.lines().len(), 2);
+}
+
+#[test]
+fn thread_local_layer_without_init_survives_a_level_change() {
+    let name = "thread_local_layer_without_init_survives_a_level_change";
+    let Some(run) = run(name, None, || {
+        let subscriber = tracing_subscriber::registry().with(applog::layer());
+        let _guard = tracing::subscriber::set_default(subscriber);
+        for n in 0..4 {
+            tracing::error!(target: "lib", n, "x");
+            if n == 0 {
+                std::fs::write("applog.conf", "level=debug").unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(1100));
+            }
+        }
+    }) else {
+        return;
+    };
+    assert_eq!(run.lines().len(), 4);
 }

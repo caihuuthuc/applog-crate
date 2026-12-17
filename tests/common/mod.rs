@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::process::Command;
-use std::{env, fs};
+use std::time::Duration;
+use std::{env, fs, thread};
 
+use chrono::Timelike;
 use tempfile::TempDir;
 
 const CHILD: &str = "APPLOG_TEST_CHILD";
@@ -18,6 +20,12 @@ pub fn run(test_name: &str, conf: Option<&str>, body: impl FnOnce()) -> Option<R
     if env::var_os(CHILD).is_some() {
         body();
         return None;
+    }
+    // The date and hour in file names must not change between the run and the checks.
+    let now = chrono::Local::now();
+    let left = 3600 - (now.minute() * 60 + now.second());
+    if left < 10 {
+        thread::sleep(Duration::from_secs(left.into()));
     }
     let dir = tempfile::tempdir().unwrap();
     if let Some(conf) = conf {

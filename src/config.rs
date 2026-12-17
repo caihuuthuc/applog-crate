@@ -71,7 +71,10 @@ impl Settings {
                 "lib_level" => set(&mut self.lib_level, parse_level(value)),
                 "file" => set(
                     &mut self.file,
-                    Path::new(value).file_name().map(|_| value.into()),
+                    Path::new(value)
+                        .file_name()
+                        .filter(|_| !value.ends_with(['/', '\\']))
+                        .map(|_| value.into()),
                 ),
                 "rotation" => set(
                     &mut self.rotation,
@@ -285,6 +288,15 @@ mod tests {
         assert_eq!(s, Settings::default());
         assert_eq!(warnings.len(), 7);
         assert!(warnings[0].contains("level") && warnings[0].contains("loud"));
+    }
+
+    #[test]
+    fn a_directory_is_not_a_log_file() {
+        for value in ["logs/", "logs\\"] {
+            let (_dir, _, _, s, warnings) = start(Some(&format!("file={value}")));
+            assert_eq!(s, Settings::default());
+            assert_eq!(warnings.len(), 1);
+        }
     }
 
     #[test]
