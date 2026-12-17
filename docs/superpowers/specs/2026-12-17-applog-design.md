@@ -122,7 +122,7 @@ keep=14
 
 ## Khởi tạo
 
-- Lần gọi `applog!` đầu tiên tự cài subscriber của `applog` làm subscriber chung của app.
+- Lần gọi `applog!` đầu tiên tự cài subscriber của `applog` làm subscriber chung của app, nếu app chưa có subscriber chung.
 - Gọi `applog::init()` ở đầu `main` nếu muốn có log của thư viện từ lúc app khởi động. Gọi nhiều lần không sao.
 - App đã có subscriber riêng thì thêm `applog::layer()` vào subscriber đó. Bộ lọc level chỉ áp dụng cho layer này, không chặn các layer khác của app.
 - App đã có subscriber riêng mà không thêm `applog::layer()` thì log không vào file. `applog` báo việc này ra stderr một lần. Subscriber chỉ cài cho một thread (`set_default`) cũng được kiểm tra như vậy.
@@ -133,6 +133,7 @@ keep=14
 - Ngày giờ trong tên file theo giờ địa phương, cùng thời điểm với `ts` của dòng log.
 - `applog` tự mở file và tự xoá file cũ. Không dùng `tracing-appender`: nó chỉ tính giờ UTC, xoá thừa một file khi restart trong ngày, xoá cả file có tên gần giống, và có thể panic khi stderr đã đóng.
 - Lúc mở file, file cũ nhất bị xoá để còn tối đa `keep` file. Chỉ tính file có tên đúng mẫu `app.<ngày>.log`, và không bao giờ xoá file đang ghi.
+- File đang ghi bị xoá thì được tạo lại sau khoảng 1 giây.
 - File kết thúc bằng một dòng dở thì thêm xuống dòng trước khi ghi tiếp.
 - Rotation không giới hạn dung lượng: một ngày ghi nhiều thì file của ngày đó vẫn lớn.
 - Dòng log được ghép xong trước, rồi ghi một lần dưới khoá. Nhiều thread không trộn dòng của nhau.

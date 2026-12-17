@@ -76,12 +76,20 @@ ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed
 - The date and hour in the file name are in local time, like `ts`. `daily` starts a new file at midnight.
 - The size of a file is not limited.
 - When there are more than `keep` log files, the oldest are deleted. Only files named exactly like `app.<date>.log` count.
+- If the current log file is deleted while the app runs, applog creates it again after about 1 second. Lines written before that are lost.
 - When a file cannot be written, lines go to stderr. applog tries the file again after 1 second.
 - Give every app its own `file`. Two apps that write the same file share its `keep` limit.
 
 ## Apps with their own `tracing` subscriber
 
-Such an app has `tracing` and `tracing-subscriber` as dependencies of its own. Add `applog::layer()`, and install the subscriber as the global default before the first `applog!`:
+Such an app has these dependencies of its own:
+
+```toml
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+```
+
+Add `applog::layer()`, and install the subscriber as the global default before the first `applog!`:
 
 ```rust
 use tracing_subscriber::{EnvFilter, Layer, fmt, layer::SubscriberExt};
@@ -94,7 +102,7 @@ tracing::subscriber::set_global_default(subscriber).unwrap();
 
 - **Attach an `EnvFilter` to its own layer, as above.** Added with `.with(EnvFilter::...)`, it filters every layer, so lines can be missing from the log file without a warning.
 - Do not wrap `applog::layer()` in `reload::Layer`: the levels already change while the app runs, and applog would warn that it cannot find its layer.
-- Do not use `set_default` or `with_default`: they cover only one thread. applog warns on stderr when a line has no `applog::layer()` to go to.
+- `set_default` and `with_default` cover only one thread. applog warns on stderr when a line goes to a subscriber without `applog::layer()`.
 - The other layers of the app still get all library logs. An `applog!` line that `level` turns off reaches no layer.
 
 If the app builds `tracing` with a `max_level_*` or `release_max_level_*` feature, lines above that level are not in the program at all. `applog.conf` cannot turn them on, and applog warns about it on stderr.
@@ -114,10 +122,11 @@ For a project with several crates, pass their common root directory. Ids passed 
 
 ## For AI agents
 
-Paste this into the `AGENTS.md` or `CLAUDE.md` of the project that uses the crate:
+Paste this into the `AGENTS.md` or `CLAUDE.md` of the project that uses the crate, or into your global `CLAUDE.md`:
 
 ```markdown
 ## Logs
+- This section applies only if `Cargo.toml` depends on the `applog` crate.
 - Log file: `logs/app.<date>.log`, one event per line:
   `ts=<local time>, LEVEL, id=<id>, "message", <P1 or {"key":value}>, ...`
 - Everything after `id=<id>, `, wrapped in `[ ]`, is a JSON array.

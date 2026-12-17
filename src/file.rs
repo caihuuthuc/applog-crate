@@ -5,15 +5,37 @@ use std::time::{Duration, Instant};
 
 use crate::config::{Rotation, Settings, warn};
 
-/// How long to wait after an error before opening the file again.
+/// How long to wait after an error before opening the file again, and between two checks
+/// that the file still exists.
 const RETRY: Duration = Duration::from_secs(1);
 
 /// The current log file. Starts a new one when the date in the file name changes.
 #[derive(Default)]
 pub(crate) struct LogFile {
-    /// The open file and the date in its name.
-    open: Option<(File, String)>,
+    open: Option<OpenFile>,
     failed_at: Option<Instant>,
+}
+
+struct OpenFile {
+    file: File,
+    path: PathBuf,
+    /// The date in the file name.
+    date: String,
+    checked_at: Instant,
+}
+
+impl OpenFile {
+    /// Whether lines still belong in this file. Writing to a deleted file gives no error.
+    fn is_current(&mut self, date: &str) -> bool {
+        if self.date != date {
+            return false;
+        }
+        if self.checked_at.elapsed() < RETRY {
+            return true;
+        }
+        self.checked_at = Instant::now();
+        self.path.exists()
+    }
 }
 
 impl LogFile {
@@ -44,14 +66,15 @@ impl LogFile {
     }
 
     fn append(&mut self, settings: &Settings, date: &str, line: &[u8]) -> io::Result<()> {
-        if self.open.as_ref().is_none_or(|(_, open)| open != date) {
-            self.open = Some((open(settings, date)?, date.to_owned()));
+        let is_current = |open: &mut OpenFile| open.is_current(date);
+        if !self.open.as_mut().is_some_and(is_current) {
+            self.open = Some(open(settings, date)?);
             if let Err(error) = prune(settings, date) {
                 warn(&format!("cannot delete old log files: {error}"));
             }
         }
         match &mut self.open {
-            Some((file, _)) => file.write_all(line),
+            Some(open) => open.file.write_all(line),
             None => Ok(()),
         }
     }
@@ -67,7 +90,7 @@ fn name_parts(settings: &Settings) -> (String, String) {
     )
 }
 
-fn open(settings: &Settings, date: &str) -> io::Result<File> {
+fn open(settings: &Settings, date: &str) -> io::Result<OpenFile> {
     let (prefix, suffix) = name_parts(settings);
     let path = settings
         .file
@@ -79,7 +102,7 @@ fn open(settings: &Settings, date: &str) -> io::Result<File> {
         .read(true)
         .append(true)
         .create(true)
-        .open(path)?;
+        .open(&path)?;
     // After a crash or a full disk the last line can lack its end.
     if file.seek(SeekFrom::End(0))? > 0 {
         let mut last = [0];
@@ -89,7 +112,12 @@ fn open(settings: &Settings, date: &str) -> io::Result<File> {
             file.write_all(b"\n")?;
         }
     }
-    Ok(file)
+    Ok(OpenFile {
+        file,
+        path,
+        date: date.to_owned(),
+        checked_at: Instant::now(),
+    })
 }
 
 /// Deletes the oldest log files until `keep` are left, never the one of `current`.

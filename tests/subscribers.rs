@@ -83,8 +83,8 @@ fn thread_local_subscriber_without_layer_warns() {
 }
 
 #[test]
-fn thread_outside_a_thread_local_layer_warns() {
-    let name = "thread_outside_a_thread_local_layer_warns";
+fn thread_outside_a_thread_local_layer_is_logged() {
+    let name = "thread_outside_a_thread_local_layer_is_logged";
     let Some(run) = run(name, None, || {
         let subscriber = tracing_subscriber::registry().with(applog::layer());
         let _guard = tracing::subscriber::set_default(subscriber);
@@ -95,8 +95,8 @@ fn thread_outside_a_thread_local_layer_warns() {
     }) else {
         return;
     };
-    assert_eq!(run.ids(), ["T-1"]);
-    assert_eq!(run.stderr.matches("add applog::layer()").count(), 1);
+    assert_eq!(run.ids(), ["T-1", "T-2"]);
+    assert!(!run.stderr.contains("applog:"), "{}", run.stderr);
 }
 
 #[test]
@@ -125,4 +125,25 @@ fn unwanted_levels_are_rejected_by_tracing_itself() {
         applog!(trace, "T-1", "x");
         assert_eq!(LevelFilter::current(), LevelFilter::DEBUG);
     });
+}
+
+#[test]
+fn thread_local_layer_survives_a_level_change() {
+    let name = "thread_local_layer_survives_a_level_change";
+    let Some(run) = run(name, None, || {
+        let subscriber = tracing_subscriber::registry().with(applog::layer());
+        let _guard = tracing::subscriber::set_default(subscriber);
+        // The same call sites before and after the change: tracing caches each of them.
+        for n in 0..4 {
+            tracing::error!(target: "lib", n, "x");
+            applog!(error, "T-1", "x", P2("n", n));
+            if n == 0 {
+                std::fs::write("applog.conf", "level=debug").unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(1100));
+            }
+        }
+    }) else {
+        return;
+    };
+    assert_eq!(run.lines().len(), 8);
 }

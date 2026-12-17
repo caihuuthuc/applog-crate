@@ -338,3 +338,17 @@ fn half_written_line_does_not_swallow_the_next() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0], "ts=2026-12");
 }
+
+#[test]
+fn deleted_file_is_created_again() {
+    let Some(run) = run("deleted_file_is_created_again", None, || {
+        applog!(info, "T-1", "x");
+        fs::remove_dir_all("logs").unwrap();
+        wait_for_reload();
+        applog!(info, "T-2", "x");
+        applog!(info, "T-3", "x");
+    }) else {
+        return;
+    };
+    assert_eq!(run.ids(), ["T-2", "T-3"]);
+}

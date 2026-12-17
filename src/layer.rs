@@ -1,6 +1,5 @@
 use std::fmt::Debug;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, OnceLock, PoisonError};
 use std::time::Instant;
 
@@ -18,23 +17,16 @@ use crate::format::{P2, quote, text};
 /// Target of the events sent by `applog!`.
 pub const TARGET: &str = "applog";
 
-/// Set once a subscriber has taken in the layer.
-static ATTACHED: AtomicBool = AtomicBool::new(false);
-
 /// Starts logging to the file. Optional: the first `applog!` does it too.
 ///
 /// Call it at the start of `main` to also get the log of libraries from the start.
-/// Does nothing when the app has a subscriber that contains [`layer()`].
+/// Does nothing when the app has already installed a global subscriber.
 pub fn init() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        if ATTACHED.load(Ordering::Relaxed) {
-            return;
-        }
         let subscriber = tracing_subscriber::registry().with(layer());
-        if tracing::subscriber::set_global_default(subscriber).is_err() {
-            warn_no_layer();
-        }
+        // An error means that the app has its own. `enabled` checks whether it has the layer.
+        let _ = tracing::subscriber::set_global_default(subscriber);
     });
 }
 
@@ -151,10 +143,6 @@ struct FileLayer {
 }
 
 impl<S: Subscriber> Layer<S> for FileLayer {
-    fn on_layer(&mut self, _: &mut S) {
-        ATTACHED.store(true, Ordering::Relaxed);
-    }
-
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let metadata = event.metadata();
         let level = metadata.level();
