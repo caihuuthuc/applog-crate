@@ -368,3 +368,32 @@ fn replaced_file_is_noticed() {
     };
     assert_eq!(run.ids(), ["T-2"]);
 }
+
+#[test]
+fn lines_also_go_to_stderr_when_the_file_cannot_be_opened_again() {
+    let name = "lines_also_go_to_stderr_when_the_file_cannot_be_opened_again";
+    let Some(run) = run(name, None, || {
+        applog!(info, "T-1", "x");
+        let today = chrono::Local::now().format("%Y-%m-%d");
+        let path = format!("logs/app.{today}.log");
+        fs::rename(&path, "old.log").unwrap();
+        fs::write(&path, "").unwrap();
+        let writable = fs::metadata(&path).unwrap().permissions();
+        let mut readonly = writable.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&path, readonly).unwrap();
+        wait_for_reload();
+        applog!(info, "T-2", "x");
+        wait_for_reload();
+        applog!(info, "T-3", "x");
+        fs::set_permissions(&path, writable).unwrap();
+        wait_for_reload();
+        applog!(info, "T-4", "x");
+    }) else {
+        return;
+    };
+    assert_eq!(run.stderr.matches("cannot open").count(), 1);
+    assert!(run.stderr.contains("id=T-2") && run.stderr.contains("id=T-3"));
+    assert!(!run.stderr.contains("id=T-1") && !run.stderr.contains("id=T-4"));
+    assert_eq!(run.ids(), ["T-4"]);
+}

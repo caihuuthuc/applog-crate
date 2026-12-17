@@ -40,7 +40,10 @@ impl LogFile {
             match self.append(settings, &date.to_string(), line.as_bytes()) {
                 Ok(()) => {
                     self.failed_at = None;
-                    return;
+                    // The open file may not be the one that has the name now.
+                    if !self.open.as_ref().is_some_and(|open| open.reopen_failed) {
+                        return;
+                    }
                 }
                 Err(error) => {
                     self.open = None;
@@ -65,7 +68,7 @@ impl LogFile {
                             if !current.reopen_failed {
                                 let path = current.path.display();
                                 warn(&format!(
-                                    "cannot open {path} again, still writing to the open file: {error}"
+                                    "cannot open {path} again, lines go to the open file and to stderr: {error}"
                                 ));
                             }
                             current.reopen_failed = true;

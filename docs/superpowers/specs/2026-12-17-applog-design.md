@@ -133,7 +133,7 @@ keep=14
 - Ngày giờ trong tên file theo giờ địa phương, cùng thời điểm với `ts` của dòng log.
 - `applog` tự mở file và tự xoá file cũ. Không dùng `tracing-appender`: nó chỉ tính giờ UTC, xoá thừa một file khi restart trong ngày, xoá cả file có tên gần giống, và có thể panic khi stderr đã đóng.
 - Lúc mở file, file cũ nhất bị xoá để còn tối đa `keep` file. Chỉ tính file có tên đúng mẫu `app.<ngày>.log`, và không bao giờ xoá file đang ghi.
-- Mỗi giây có ghi log, file được mở lại một lần, nên file bị xoá hoặc bị thay chỉ làm mất tối đa khoảng 1 giây log. File còn đó mà không mở lại được thì ghi tiếp vào file đang mở và báo ra stderr một lần.
+- Mỗi giây có ghi log, file được mở lại một lần, nên file bị xoá hoặc bị thay chỉ làm mất tối đa khoảng 1 giây log. File còn đó mà không mở lại được thì ghi tiếp vào file đang mở, báo một lần, và ghi thêm mỗi dòng ra stderr.
 - File kết thúc bằng một dòng dở thì thêm xuống dòng trước khi ghi tiếp.
 - Rotation không giới hạn dung lượng: một ngày ghi nhiều thì file của ngày đó vẫn lớn.
 - Dòng log được ghép xong trước, rồi ghi một lần dưới khoá. Nhiều thread không trộn dòng của nhau.

@@ -77,7 +77,7 @@ ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed
 - The date and hour in the file name are in local time, like `ts`. `daily` starts a new file at midnight.
 - The size of a file is not limited.
 - When there are more than `keep` log files, the oldest are deleted. Only files named exactly like `app.<date>.log` count.
-- applog opens the log file again every second while it writes. If the file is deleted or replaced while the app runs, only the lines of that second are lost. If it is still there but cannot be opened again, applog goes on with the open file and warns once on stderr.
+- applog opens the log file again every second while it writes. If the file is deleted or replaced while the app runs, only the lines of that second are lost. If it is still there but cannot be opened again, applog goes on with the open file, warns once, and also writes each line to stderr.
 - When a file cannot be written, lines go to stderr. applog tries the file again after 1 second.
 - Give every app its own `file`. Two apps that write the same file share its `keep` limit.
 
