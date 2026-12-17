@@ -1,4 +1,4 @@
-//! One-line file logging with a fixed id per call site. See `README.md`.
+//! One-line file logging with a fixed tag and id per call site. See `README.md`.
 
 mod check;
 mod config;
@@ -12,7 +12,7 @@ pub use layer::{init, layer};
 /// Used by the `applog!` macro. Not a public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::format::{P1, P2, text, valid_id};
+    pub use crate::format::{P1, P2, text, valid_number, valid_tag};
     pub use crate::layer::{TARGET, enabled};
     pub use tracing;
 
@@ -28,10 +28,13 @@ pub mod __private {
     }
 }
 
-/// Writes one line to the log file: `applog!(level, id, message, P1/P2, ...)`.
+/// Writes one line to the log file: `applog!(level, TAG, id, message, P1/P2, ...)`.
 ///
 /// - `level`: `trace`, `debug`, `info`, `warn` or `error`.
-/// - `id`: a string literal, unique per call site.
+/// - `TAG`: the area of the code, without quotes: a capital letter, then capital letters,
+///   digits and `_`.
+/// - `id`: a number greater than 0, written with digits only. The pair of tag and number is
+///   unique per call site.
 /// - `P1(value)`: one value that implements `Display`.
 /// - `P2(key, value)`: a value that implements `serde::Serialize`, written as `{"key":value}`.
 ///
@@ -40,31 +43,44 @@ pub mod __private {
 /// ```no_run
 /// use applog::applog;
 ///
-/// applog!(info, "APP-0001", "started");
-/// applog!(error, "PAY-0012", "charge failed",
+/// applog!(info, APP, 1, "started");
+/// applog!(error, PAY, 12, "charge failed",
 ///     P1("retry later"), P1(3),
 ///     P2("order_id", 981), P2("items", vec!["A1", "B2"]));
 /// ```
 ///
-/// An unknown level, an id that is not a string, or an id with characters other than
-/// ASCII letters, digits, `-`, `_` and `.` does not compile:
+/// An unknown level, a tag that breaks the rule above, or an id that is not a plain
+/// number greater than 0 does not compile:
 ///
 /// ```compile_fail
-/// applog::applog!(off, "X-1", "m");
+/// applog::applog!(off, APP, 1, "m");
 /// ```
 /// ```compile_fail
-/// applog::applog!(info, 12, "m");
+/// applog::applog!(info, app, 1, "m");
 /// ```
 /// ```compile_fail
-/// applog::applog!(info, "a b", "m");
+/// applog::applog!(info, r#APP, 1, "m");
+/// ```
+/// ```compile_fail
+/// applog::applog!(info, APP, "1", "m");
+/// ```
+/// ```compile_fail
+/// applog::applog!(info, APP, 0x1F, "m");
+/// ```
+/// ```compile_fail
+/// applog::applog!(info, APP, 0, "m");
 /// ```
 #[macro_export]
 macro_rules! applog {
-    ($level:ident, $id:literal, $msg:expr
+    ($level:ident, $tag:ident, $id:literal, $msg:expr
         $(, $param:ident ( $($arg:expr),+ $(,)? ) )* $(,)?) => {{
         const _: () = ::core::assert!(
-            $crate::__private::valid_id($id),
-            "log id may only contain ASCII letters, digits, '-', '_' and '.'"
+            $crate::__private::valid_tag(::core::stringify!($tag)),
+            "log tag must be a capital letter, then capital letters, digits and '_'"
+        );
+        const _: () = ::core::assert!(
+            $crate::__private::valid_number(::core::stringify!($id)),
+            "log id must be a number greater than 0, written with digits only"
         );
         $crate::init();
         if $crate::__private::enabled(&$crate::__private::level::$level) {
@@ -76,7 +92,8 @@ macro_rules! applog {
             $crate::__private::tracing::event!(
                 target: $crate::__private::TARGET,
                 $crate::__private::level::$level,
-                id = $id,
+                tag = ::core::stringify!($tag),
+                id = ::core::stringify!($id),
                 params = params.as_str(),
                 message = message.as_str()
             );

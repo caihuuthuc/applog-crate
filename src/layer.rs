@@ -160,13 +160,14 @@ impl<S: Subscriber> Layer<S> for FileLayer {
             let mut fields = AppFields::default();
             event.record(&mut fields);
             let AppFields {
+                tag,
                 id,
                 message,
                 params,
             } = fields;
             let separator = if params.is_empty() { "" } else { ", " };
             self.write(&format!(
-                "{level}, id={id}, {}{separator}{params}",
+                "{level}, tag={tag}, id={id}, {}{separator}{params}",
                 quote(&message)
             ));
         } else {
@@ -195,6 +196,7 @@ impl FileLayer {
 /// The fields that `applog!` puts in its event.
 #[derive(Default)]
 struct AppFields {
+    tag: String,
     id: String,
     message: String,
     params: String,
@@ -203,6 +205,7 @@ struct AppFields {
 impl Visit for AppFields {
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
+            "tag" => self.tag = value.into(),
             "id" => self.id = value.into(),
             "message" => self.message = value.into(),
             "params" => self.params = value.into(),
