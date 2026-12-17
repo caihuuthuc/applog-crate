@@ -69,3 +69,32 @@ fn foreign_subscriber_without_layer_warns_once() {
     assert_eq!(run.stderr.matches("add applog::layer()").count(), 1);
     assert!(run.lines().is_empty());
 }
+
+#[test]
+fn thread_local_subscriber_without_layer_warns() {
+    let name = "thread_local_subscriber_without_layer_warns";
+    let Some(run) = run(name, None, || {
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry());
+        applog!(info, "T-1", "x");
+    }) else {
+        return;
+    };
+    assert_eq!(run.stderr.matches("add applog::layer()").count(), 1);
+}
+
+#[test]
+fn thread_outside_a_thread_local_layer_warns() {
+    let name = "thread_outside_a_thread_local_layer_warns";
+    let Some(run) = run(name, None, || {
+        let subscriber = tracing_subscriber::registry().with(applog::layer());
+        let _guard = tracing::subscriber::set_default(subscriber);
+        applog!(info, "T-1", "x");
+        std::thread::spawn(|| applog!(info, "T-2", "x"))
+            .join()
+            .unwrap();
+    }) else {
+        return;
+    };
+    assert_eq!(run.ids(), ["T-1"]);
+    assert_eq!(run.stderr.matches("add applog::layer()").count(), 1);
+}

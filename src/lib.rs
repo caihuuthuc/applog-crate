@@ -11,7 +11,7 @@ pub use layer::{init, layer};
 /// Used by the `applog!` macro. Not a public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::format::{P1, P2, quote, valid_id};
+    pub use crate::format::{P1, P2, text, valid_id};
     pub use crate::layer::{TARGET, enabled};
     pub use tracing;
 
@@ -68,7 +68,7 @@ macro_rules! applog {
         $crate::init();
         if $crate::__private::enabled(&$crate::__private::level::$level) {
             // Rendered before the event: tracing can drop events made inside an event.
-            let message = ::std::string::ToString::to_string(&$msg);
+            let message = $crate::__private::text(&$msg);
             let params: &[::std::string::String] =
                 &[$($crate::__private::$param($($arg),+)),*];
             let params = params.join(", ");

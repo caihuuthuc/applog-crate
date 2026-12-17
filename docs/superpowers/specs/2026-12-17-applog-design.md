@@ -125,13 +125,13 @@ keep=14
 - Lần gọi `applog!` đầu tiên tự cài subscriber của `applog` làm subscriber chung của app.
 - Gọi `applog::init()` ở đầu `main` nếu muốn có log của thư viện từ lúc app khởi động. Gọi nhiều lần không sao.
 - App đã có subscriber riêng thì thêm `applog::layer()` vào subscriber đó. Bộ lọc level chỉ áp dụng cho layer này, không chặn các layer khác của app.
-- App đã có subscriber riêng mà không thêm `applog::layer()` thì log không vào file. `applog` báo việc này ra stderr một lần.
+- App đã có subscriber riêng mà không thêm `applog::layer()` thì log không vào file. `applog` báo việc này ra stderr một lần. Subscriber chỉ cài cho một thread (`set_default`) cũng được kiểm tra như vậy.
 
 ## Ghi file và rotation
 
 - Dùng `tracing-appender`. `file=logs/app.log` tạo ra `logs/app.2026-12-17.log`; `hourly` tạo ra `logs/app.2026-12-17-14.log`, giờ theo UTC. Thư mục cha được tự tạo.
 - Sang ngày hoặc giờ mới thì ghi sang file mới. File cũ nhất bị xoá lúc khởi tạo và lúc sang file mới, để còn tối đa `keep` file.
-- **Việc xoá nhận diện file theo phần đầu và phần đuôi của tên.** Với `file=logs/app.log`, file khác trong `logs/` có tên bắt đầu bằng `app` và kết thúc bằng `log` cũng có thể bị xoá. Thư mục log chỉ nên chứa log của một app. README phải nêu điều này.
+- `applog` tự xoá file cũ, chỉ tính file có tên đúng mẫu `app.<ngày>.log`. Không dùng `max_log_files` của `tracing-appender`: khi restart trong ngày nó xoá thừa một file, có thể là chính file hôm nay, và xoá cả file chỉ có tên gần giống.
 - Không tạo được file mới lúc rotation thì tiếp tục ghi vào file cũ đến kỳ sau, và có báo ra stderr.
 - **`tracing-appender` tính ngày theo UTC.** Ở Việt Nam, `daily` sang file mới lúc 07:00 sáng. `ts` trong dòng log vẫn là giờ địa phương.
 - Rotation không giới hạn dung lượng: một ngày ghi nhiều thì file của ngày đó vẫn lớn.

@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::fmt::{Display, Write};
 
 use serde::Serialize;
 
@@ -7,10 +7,19 @@ pub fn quote(text: &str) -> String {
     json(text)
 }
 
+/// `value.to_string()`, but without a panic when `value` fails to format.
+pub fn text(value: impl Display) -> String {
+    let mut text = String::new();
+    if write!(text, "{value}").is_err() {
+        text.push_str("<display error>");
+    }
+    text
+}
+
 /// A single value: bare when it is a JSON number or boolean, quoted otherwise.
 #[allow(non_snake_case)]
 pub fn P1(value: impl Display) -> String {
-    let text = value.to_string();
+    let text = text(value);
     let is_number =
         text.trim() == text && serde_json::from_str::<serde_json::Number>(&text).is_ok();
     if is_number || text == "true" || text == "false" {
@@ -23,7 +32,7 @@ pub fn P1(value: impl Display) -> String {
 /// A key and a value as a JSON object of its own.
 #[allow(non_snake_case)]
 pub fn P2(key: impl Display, value: impl Serialize) -> String {
-    format!("{{{}:{}}}", quote(&key.to_string()), json(value))
+    format!("{{{}:{}}}", quote(&text(key)), json(value))
 }
 
 /// An id is written without quotes, so it must not contain separators.
@@ -41,8 +50,10 @@ pub const fn valid_id(id: &str) -> bool {
 
 fn json(value: impl Serialize) -> String {
     match serde_json::to_string(&value) {
-        // serde_json leaves these as they are, but some tools read them as line breaks.
+        // `RawValue` is copied with its line breaks, which JSON allows only between tokens.
+        // serde_json leaves the others as they are, but some tools read them as line breaks.
         Ok(text) => text
+            .replace(['\n', '\r'], " ")
             .replace('\u{85}', "\\u0085")
             .replace('\u{2028}', "\\u2028")
             .replace('\u{2029}', "\\u2029"),
@@ -110,5 +121,24 @@ mod tests {
         for bad in ["", "a b", "a,b", "a\n", "é"] {
             assert!(!valid_id(bad));
         }
+    }
+
+    #[test]
+    fn raw_json_stays_on_one_line() {
+        let raw = serde_json::value::RawValue::from_string("{\r\n \"a\": 1\n}".into()).unwrap();
+        assert_eq!(P2("body", raw), r#"{"body":{   "a": 1 }}"#);
+    }
+
+    #[test]
+    fn failing_display_does_not_panic() {
+        struct Broken;
+        impl Display for Broken {
+            fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("half")?;
+                Err(std::fmt::Error)
+            }
+        }
+        assert_eq!(P1(Broken), r#""half<display error>""#);
+        assert_eq!(P2(Broken, 1), r#"{"half<display error>":1}"#);
     }
 }

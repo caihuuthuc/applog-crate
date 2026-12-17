@@ -74,20 +74,25 @@ ts=2026-12-17T14:03:22.123+07:00, WARN, target=hyper::client, "connection closed
 - `file=logs/app.log` creates `logs/app.2026-12-17.log`, or `logs/app.2026-12-17-14.log` with `hourly`.
 - The date and hour in the file name are in **UTC**. In Vietnam (UTC+7), `daily` starts a new file at 07:00.
 - The size of a file is not limited.
-- **Give every app its own log directory.** When there are more than `keep` files, the oldest files in that directory whose names start with `app` and end with `log` are deleted, even if applog did not create them.
+- When there are more than `keep` log files, the oldest are deleted. Only files named exactly like `app.<date>.log` count.
+- Give every app its own `file`. Two apps that write the same file share its `keep` limit.
 
 ## Apps with their own `tracing` subscriber
 
-Add `applog::layer()`, and install the subscriber before the first `applog!`:
+Such an app has `tracing` and `tracing-subscriber` as dependencies of its own. Add `applog::layer()`, and install the subscriber as the global default before the first `applog!`:
 
 ```rust
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::{EnvFilter, Layer, fmt, layer::SubscriberExt};
 
-let subscriber = tracing_subscriber::registry().with(applog::layer());
+let subscriber = tracing_subscriber::registry()
+    .with(applog::layer())
+    .with(fmt::layer().with_filter(EnvFilter::from_default_env()));
 tracing::subscriber::set_global_default(subscriber).unwrap();
 ```
 
-The other layers of the app still get all library logs. An `applog!` line that `level` turns off reaches no layer.
+- **Attach an `EnvFilter` to its own layer, as above.** Added with `.with(EnvFilter::...)`, it filters every layer, so lines can be missing from the log file without a warning.
+- Do not use `set_default` or `with_default`: they cover only one thread. applog warns on stderr when a line has no `applog::layer()` to go to.
+- The other layers of the app still get all library logs. An `applog!` line that `level` turns off reaches no layer.
 
 ## Checking for duplicate ids
 

@@ -43,6 +43,7 @@ fn writes_spec_line() {
     let ts = ts.strip_prefix("ts=").unwrap();
     assert!(chrono::DateTime::parse_from_rfc3339(ts).is_ok());
     assert_eq!(ts.len(), "2026-12-17T14:03:22.123+07:00".len());
+    assert!(!run.stderr.contains("Error"), "{}", run.stderr);
 }
 
 #[test]
@@ -251,4 +252,51 @@ fn unwritable_file_goes_to_stderr_then_recovers() {
     };
     assert!(run.stderr.contains(r#"id=T-1, "x""#));
     assert_eq!(run.ids(), ["T-2"]);
+}
+
+#[test]
+fn restart_keeps_the_lines_of_today() {
+    let name = "restart_keeps_the_lines_of_today";
+    let Some(run) = run(name, Some("keep=1"), || {
+        let today = chrono::Utc::now().format("%Y-%m-%d");
+        fs::create_dir("logs").unwrap();
+        fs::write("logs/app.2020-01-01.log", "").unwrap();
+        fs::write(format!("logs/app.{today}.log"), "before restart\n").unwrap();
+        applog!(info, "T-1", "x");
+    }) else {
+        return;
+    };
+    let lines = run.lines();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], "before restart");
+    assert_eq!(run.files().len(), 1);
+}
+
+#[test]
+fn only_own_log_files_are_deleted() {
+    let name = "only_own_log_files_are_deleted";
+    let Some(run) = run(name, Some("file=logs/app\nkeep=1"), || {
+        fs::create_dir("logs").unwrap();
+        for file in [
+            "app.toml",
+            "app-other.2020-01-01",
+            "app.2020-01-01.log",
+            "app.2020-01-01",
+        ] {
+            fs::write(format!("logs/{file}"), "").unwrap();
+        }
+        applog!(info, "T-1", "x");
+    }) else {
+        return;
+    };
+    let today = chrono::Utc::now().format("%Y-%m-%d");
+    assert_eq!(
+        file_names(&run),
+        [
+            "app-other.2020-01-01",
+            "app.2020-01-01.log",
+            &format!("app.{today}"),
+            "app.toml"
+        ]
+    );
 }
